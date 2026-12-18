@@ -1,0 +1,322 @@
+'use strict';
+/* Слово дня: one advanced English word a day + spaced review. All data stays on the device (localStorage). */
+
+const KEY = 'slovo.v1';
+const INTERVALS = [1, 3, 7, 21, 60, 180];   // days until next review, by stage
+const REVIEW_CAP = 20;                      // max reviews per session
+const W = window.WORDS;                     // study order
+const BY = Object.fromEntries(W.map(e => [e.w, e]));
+
+/* ---------- dates (local time) ---------- */
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const today = () => ymd(new Date());
+const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return ymd(new Date(y, m - 1, d + n)); };
+
+/* ---------- state ---------- */
+function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }
+function init() {
+  const s = { v: 1, created: today(), words: {}, days: {} };
+  for (const [w, seed] of Object.entries(window.SEED || {})) if (BY[w]) s.words[w] = { ...seed };
+  return s;
+}
+let S = load() || init();
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+save();
+
+const nextNew = () => W.find(e => !S.words[e.w]);
+function takeNew(t) {
+  const e = nextNew();
+  if (!e) return null;
+  S.words[e.w] = { status: 'learning', stage: 0, seen: t, due: addDays(t, INTERVALS[0]), lapses: 0 };
+  (S.days[t] = S.days[t] || []).push(e.w);
+  save();
+  return e.w;
+}
+function todayWords() {
+  const t = today();
+  if (!S.days[t]) { S.days[t] = []; takeNew(t); save(); }
+  return S.days[t];
+}
+function dueList() {
+  const t = today();
+  return Object.entries(S.words)
+    .filter(([w, s]) => BY[w] && s.due && s.due <= t && s.status !== 'mastered')
+    .sort((a, b) => a[1].due.localeCompare(b[1].due))
+    .map(([w]) => w);
+}
+function grade(w, ok) {
+  const t = today(), s = S.words[w];
+  s.last = t; s.reviews = (s.reviews || 0) + 1;
+  if (ok) {
+    s.stage += 1;
+    if (s.stage >= INTERVALS.length) { s.status = 'mastered'; s.due = null; }
+    else s.due = addDays(t, INTERVALS[s.stage]);
+  } else {
+    s.stage = 0; s.lapses = (s.lapses || 0) + 1; s.status = 'learning'; s.due = addDays(t, INTERVALS[0]);
+  }
+  save();
+}
+
+/* ---------- helpers ---------- */
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const plain = s => s.replace(/[{}]/g, '');
+const exHTML = s => esc(s).replace(/\{([^}]+)\}/g, '<b>$1</b>');
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const SPK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+const POS = { adj: 'прикм.', noun: 'ім.', verb: 'дієсл.', adv: 'присл.' };
+const STATUS = { learning: 'вчу', known: 'знав', mastered: 'засвоєно' };
+
+/* ---------- speech (iOS system voice) ---------- */
+let voice = null;
+function pickVoice() {
+  if (!('speechSynthesis' in window)) return;
+  const vs = speechSynthesis.getVoices();
+  voice = vs.find(v => /^en[-_]US/i.test(v.lang) && /Samantha|Ava|Allison|Alex|Google US/i.test(v.name))
+       || vs.find(v => /^en[-_]US/i.test(v.lang)) || vs.find(v => /^en/i.test(v.lang)) || null;
+}
+if ('speechSynthesis' in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function speak(text) {
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = 'en-US'; if (voice) u.voice = voice; u.rate = 0.9;
+  speechSynthesis.speak(u);
+}
+
+/* ---------- views ---------- */
+const view = document.getElementById('view');
+let tab = (location.hash || '#today').slice(1);
+let todayIdx = null;          // which of today's words is shown
+let detail = null;            // word opened from the list
+let session = null;           // review session
+
+function headHTML(e) {
+  return `<h1 class="word">${esc(e.w)}</h1>
+  <div class="pron">
+    <button class="speak" data-act="say" data-text="${esc(e.w)}" aria-label="Озвучити">${SPK}</button>
+    <span class="say">${esc(e.say)}</span><span class="ipa">${esc(e.ipa)}</span><span class="pos">${POS[e.pos] || e.pos}</span>
+  </div>`;
+}
+function bodyHTML(e) {
+  const s = S.words[e.w] || {};
+  return `<p class="ua">${esc(e.ua)}</p>
+  <p class="en">${esc(e.en)}</p>
+  <div class="label">Приклади (торкнись, щоб почути)</div>
+  <ul class="ex">${e.ex.map(x => `<li data-act="say" data-text="${esc(plain(x))}">${exHTML(x)}</li>`).join('')}</ul>
+  ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
+  <div class="label">Твоє речення з цим словом</div>
+  <textarea data-own="${esc(e.w)}" placeholder="Напиши своє речення: так слово запам'ятовується краще">${esc(s.mine || '')}</textarea>
+  <div class="saved" id="saved-${esc(e.w)}"></div>`;
+}
+
+function renderToday() {
+  const list = todayWords();
+  const d0 = new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
+  const dateStr = d0.charAt(0).toUpperCase() + d0.slice(1);
+  const due = dueList().length;
+  if (!list.length) {
+    view.innerHTML = `<div class="date">${esc(dateStr)}</div>
+      <div class="empty"><div class="big">Нові слова закінчились</div>Усі ${W.length} слів уже в роботі. Продовжуй повторення.</div>
+      ${due ? `<button class="btn" data-act="go-review">Повторити ${due}</button>` : ''}`;
+    return;
+  }
+  if (todayIdx === null || todayIdx >= list.length) todayIdx = list.length - 1;
+  const e = BY[list[todayIdx]], s = S.words[e.w];
+  const open = !!s.opened;
+  view.innerHTML = `<div class="date">${esc(dateStr)}</div>
+    <div class="card">${headHTML(e)}
+      ${open ? bodyHTML(e) : `<p class="hint">Спершу спробуй згадати, що воно означає, або вгадати з вимови. Потім відкрий.</p>
+        <button class="btn" data-act="open" data-w="${esc(e.w)}">Показати значення</button>`}
+    </div>
+    ${open && s.status === 'learning' && s.stage === 0 && !s.reviews ? `<button class="btn ghost" data-act="knew" data-w="${esc(e.w)}">Я це слово вже знав, дай інше</button>` : ''}
+    ${due ? `<button class="btn" data-act="go-review">Повторити слова: ${due}</button>` : ''}
+    ${list.length > 1 ? `<p class="small">Сьогоднішні слова: ${list.map((w, i) => i === todayIdx ? `<b>${esc(w)}</b>` : `<a href="#" data-act="show-today" data-i="${i}">${esc(w)}</a>`).join(', ')}</p>` : ''}
+    ${open && nextNew() ? `<button class="btn ghost" data-act="more">Ще одне слово сьогодні</button>` : ''}`;
+}
+
+function makeQuestion(w) {
+  const e = BY[w], s = S.words[w];
+  const types = s.stage <= 1 ? ['meaning', 'cloze'] : ['cloze', 'recall', 'meaning'];
+  const type = pick(types);
+  const seen = Object.keys(S.words).filter(x => x !== w && BY[x]);
+  const pool = shuffle(seen.length >= 6 ? seen : W.map(x => x.w).filter(x => x !== w));
+  const samePos = pool.filter(x => BY[x].pos === e.pos);
+  const distract = [...new Set([...samePos, ...pool])].slice(0, 3);
+  return { w, type, ex: pick(e.ex), opts: shuffle([w, ...distract]), answered: null };
+}
+
+function renderReview() {
+  if (!session) {
+    const due = dueList();
+    if (!due.length) {
+      const next = Object.values(S.words).filter(s => s.due).map(s => s.due).sort()[0];
+      view.innerHTML = `<div class="empty"><div class="big">На сьогодні все повторено</div>${next ? `Наступне повторення: ${esc(next.split('-').reverse().join('.'))}` : 'Повторень поки немає.'}</div>`;
+      return;
+    }
+    session = { items: due.slice(0, REVIEW_CAP).map(makeQuestion), i: 0, ok: 0 };
+  }
+  const { items, i } = session;
+  if (i >= items.length) {
+    const left = dueList().length;
+    view.innerHTML = `<div class="empty"><div class="big">Готово: ${session.ok} з ${items.length}</div>
+      Помилки повернуться завтра, правильні слова з'являться пізніше.</div>
+      ${left ? `<button class="btn" data-act="new-session">Ще ${Math.min(left, REVIEW_CAP)} повторень</button>` : ''}
+      <button class="btn ghost" data-act="go-today">До слова дня</button>`;
+    return;
+  }
+  const q = items[i], e = BY[q.w];
+  const bar = `<div class="progress"><div style="width:${(i / items.length) * 100}%"></div></div>`;
+  let body = '';
+  if (q.type === 'recall') {
+    body = `<div class="card">${headHTML(e)}
+      ${q.answered === null ? `<p class="hint">Згадай значення, потім перевір себе.</p><button class="btn" data-act="reveal-recall">Перевірити</button>`
+        : `<p class="ua">${esc(e.ua)}</p><p class="en">${esc(e.en)}</p><ul class="ex"><li data-act="say" data-text="${esc(plain(q.ex))}">${exHTML(q.ex)}</li></ul>`}
+    </div>
+    ${q.answered === 'shown' ? `<div class="row"><button class="btn bad" data-act="self" data-ok="0">Не згадав</button><button class="btn good" data-act="self" data-ok="1">Згадав</button></div>` : ''}`;
+  } else {
+    const prompt = q.type === 'cloze'
+      ? `<div class="label">Встав пропущене слово</div><p class="q">${esc(q.ex).replace(/\{[^}]+\}/, '<span class="blank">&nbsp;</span>')}</p>`
+      : `<div class="label">Яке слово означає</div><p class="q">${esc(e.ua)}</p>`;
+    const opts = q.opts.map(o => {
+      let cls = 'opt';
+      if (q.answered !== null) { if (o === q.w) cls += ' right'; else if (o === q.answered) cls += ' wrong'; }
+      return `<button class="${cls}" data-act="answer" data-o="${esc(o)}" ${q.answered !== null ? 'disabled' : ''}>${esc(o)}</button>`;
+    }).join('');
+    body = `<div class="card">${prompt}<div class="opts">${opts}</div>
+      ${q.answered !== null ? `<p class="verdict ${q.answered === q.w ? 'ok' : 'no'}">${q.answered === q.w ? 'Правильно' : 'Ні, правильно: ' + esc(q.w)}</p>
+        <div class="pron"><button class="speak" data-act="say" data-text="${esc(q.w)}">${SPK}</button><span class="say">${esc(e.say)}</span></div>
+        <p class="en" style="margin-top:8px">${esc(e.ua)}</p>` : ''}
+    </div>`;
+  }
+  const next = q.answered !== null && q.answered !== 'shown' ? `<button class="btn" data-act="next">Далі</button>` : '';
+  view.innerHTML = `${bar}<p class="small">${i + 1} з ${items.length}</p>${body}${next}`;
+}
+
+function renderList() {
+  if (detail) {
+    const e = BY[detail], s = S.words[detail];
+    view.innerHTML = `<button class="back" data-act="back">‹ Усі слова</button>
+      <div class="card">${headHTML(e)}${bodyHTML(e)}</div>
+      <p class="small">Статус: ${STATUS[s.status] || s.status}. ${s.due ? 'Наступне повторення: ' + s.due.split('-').reverse().join('.') : ''} ${s.lapses ? 'Помилок: ' + s.lapses : ''}</p>`;
+    return;
+  }
+  const entries = Object.entries(S.words).filter(([w]) => BY[w]);
+  const count = st => entries.filter(([, s]) => s.status === st).length;
+  const ahead = W.length - entries.length;
+  const order = entries.sort((a, b) => (b[1].seen || '').localeCompare(a[1].seen || '') || a[0].localeCompare(b[0]));
+  view.innerHTML = `<div class="stats">
+      <div class="stat"><b>${count('learning')}</b><span>вчу</span></div>
+      <div class="stat"><b>${count('known')}</b><span>знав</span></div>
+      <div class="stat"><b>${count('mastered')}</b><span>засвоєно</span></div>
+      <div class="stat"><b>${ahead}</b><span>попереду</span></div></div>
+    <input type="search" id="q" placeholder="Пошук слова або перекладу">
+    <ul class="list" id="wl">${order.map(([w, s]) => `<li data-act="detail" data-w="${esc(w)}" data-s="${esc((w + ' ' + BY[w].ua).toLowerCase())}">
+      <span class="w">${esc(w)}${s.status !== 'learning' ? `<span class="tag">${STATUS[s.status]}</span>` : ''}</span><span class="m">${esc(BY[w].ua.split(',')[0])}</span></li>`).join('')}</ul>
+    <details><summary>Налаштування і резервна копія</summary>
+      <p class="small">Прогрес зберігається лише на цьому телефоні. Раз на місяць варто зберегти копію.</p>
+      <button class="btn ghost" data-act="export">Зберегти копію прогресу</button>
+      <button class="btn ghost" data-act="import">Відновити з копії</button>
+      <input type="file" id="imp" accept="application/json,.json" hidden>
+      <p class="small">Щоденне нагадування: застосунок «Команди», вкладка «Автоматизація», «Час доби», дія «Показати сповіщення» з текстом «Слово дня».</p>
+      <p class="small">Слів у застосунку: ${W.length}.</p>
+    </details>`;
+}
+
+function render() {
+  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const due = dueList().length;
+  document.getElementById('due-badge').textContent = due ? String(due) : '';
+  if (tab === 'review') renderReview(); else if (tab === 'list') renderList(); else renderToday();
+}
+function go(t) { tab = t; location.hash = t; window.scrollTo(0, 0); render(); }
+
+/* ---------- events ---------- */
+document.getElementById('tabs').addEventListener('click', ev => {
+  const b = ev.target.closest('button'); if (!b) return;
+  if (b.dataset.tab === 'list') detail = null;
+  if (b.dataset.tab === 'review' && session && session.i >= session.items.length) session = null;
+  go(b.dataset.tab);
+});
+
+view.addEventListener('click', ev => {
+  const el = ev.target.closest('[data-act]'); if (!el) return;
+  const act = el.dataset.act, t = today();
+  if (el.tagName === 'A') ev.preventDefault();
+  switch (act) {
+    case 'say': speak(el.dataset.text); break;
+    case 'open': S.words[el.dataset.w].opened = true; save(); speak(el.dataset.w); render(); break;
+    case 'knew': {
+      const s = S.words[el.dataset.w];
+      Object.assign(s, { status: 'known', stage: 3, due: addDays(t, INTERVALS[3]) });
+      save(); takeNew(t); todayIdx = null; render(); window.scrollTo(0, 0); break;
+    }
+    case 'more': takeNew(t); todayIdx = null; render(); window.scrollTo(0, 0); break;
+    case 'show-today': todayIdx = Number(el.dataset.i); render(); break;
+    case 'go-review': session = null; go('review'); break;
+    case 'go-today': session = null; go('today'); break;
+    case 'new-session': session = null; render(); break;
+    case 'answer': {
+      const q = session.items[session.i]; if (q.answered !== null) break;
+      q.answered = el.dataset.o;
+      const ok = q.answered === q.w; if (ok) session.ok++;
+      grade(q.w, ok); render(); break;
+    }
+    case 'reveal-recall': session.items[session.i].answered = 'shown'; speak(session.items[session.i].w); render(); break;
+    case 'self': {
+      const q = session.items[session.i], ok = el.dataset.ok === '1';
+      if (ok) session.ok++;
+      grade(q.w, ok); session.i++; render(); window.scrollTo(0, 0); break;
+    }
+    case 'next': session.i++; render(); window.scrollTo(0, 0); break;
+    case 'detail': detail = el.dataset.w; render(); window.scrollTo(0, 0); break;
+    case 'back': detail = null; render(); break;
+    case 'export': exportData(); break;
+    case 'import': document.getElementById('imp').click(); break;
+  }
+});
+
+let ownTimer = null;
+view.addEventListener('input', ev => {
+  if (ev.target.id === 'q') {
+    const q = ev.target.value.trim().toLowerCase();
+    document.querySelectorAll('#wl li').forEach(li => { li.style.display = !q || li.dataset.s.includes(q) ? '' : 'none'; });
+    return;
+  }
+  const w = ev.target.dataset && ev.target.dataset.own; if (!w) return;
+  clearTimeout(ownTimer);
+  ownTimer = setTimeout(() => {
+    S.words[w].mine = ev.target.value; save();
+    const m = document.getElementById('saved-' + w); if (m) { m.textContent = 'Збережено'; setTimeout(() => { m.textContent = ''; }, 1500); }
+  }, 500);
+});
+view.addEventListener('change', async ev => {
+  if (ev.target.id !== 'imp' || !ev.target.files[0]) return;
+  try {
+    const data = JSON.parse(await ev.target.files[0].text());
+    if (!data || !data.words || !data.days) throw new Error('не той файл');
+    if (!confirm(`Замінити поточний прогрес копією (${Object.keys(data.words).length} слів)?`)) return;
+    S = data; save(); detail = null; todayIdx = null; render(); alert('Прогрес відновлено');
+  } catch (e) { alert('Не вдалося прочитати файл: ' + e.message); }
+});
+
+async function exportData() {
+  const name = `slovo-${today()}.json`;
+  const blob = new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' });
+  const file = new File([blob], name, { type: 'application/json' });
+  if (navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+// A new day can start while the app sits in the background.
+let shownDay = today();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && today() !== shownDay) { shownDay = today(); todayIdx = null; session = null; render(); }
+});
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
+render();
