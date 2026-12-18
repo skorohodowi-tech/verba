@@ -77,3 +77,11 @@ input[type=search] { width: 100%; border-radius: 12px; border: 1px solid var(--l
 .empty .big { font-size: 22px; color: var(--ink); margin-bottom: 6px; }
 .back { background: none; border: 0; color: var(--accent); font: inherit; padding: 0 0 10px; }
 details { margin-top: 18px; } summary { color: var(--muted); }
+
+.btn.mic { display: flex; align-items: center; justify-content: center; gap: 10px; background: var(--soft); color: var(--accent); }
+.btn.mic.on { background: var(--bad); color: var(--accent-ink); animation: pulse 1.2s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .75; } }
+.heard { margin-top: 8px; }
+.mine { display: flex; align-items: center; gap: 10px; font-family: var(--serif); font-size: 18px; }
+.okc { color: var(--good); } .noc { color: var(--bad); }
+details.typed { margin-top: 10px; } details.typed textarea { margin-top: 8px; }

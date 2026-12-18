@@ -65,6 +65,17 @@ const exHTML = s => esc(s).replace(/\{([^}]+)\}/g, '<b>$1</b>');
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const pick = a => a[Math.floor(Math.random() * a.length)];
 const SPK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+const MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/></svg>';
+// Does the spoken or typed sentence contain the target word (any form)?
+function usesWord(w, text) {
+  const stem = w.toLowerCase().slice(0, Math.max(4, w.length - 3));
+  return String(text).toLowerCase().split(/[^a-z']+/).some(t => t.startsWith(stem));
+}
+function mineHTML(w, text) {
+  const ok = usesWord(w, text);
+  return `<div class="mine"><button class="speak" data-act="say" data-text="${esc(text)}" aria-label="Прослухати">${SPK}</button><span>«${esc(text)}»</span></div>
+    <p class="small ${ok ? 'okc' : 'noc'}">${ok ? 'Слово розпізнано: вимова зрозуміла.' : 'Слова ' + esc(w) + ' в реченні не розпізнано. Спробуй ще раз, чіткіше.'}</p>`;
+}
 const POS = { adj: 'прикм.', noun: 'ім.', verb: 'дієсл.', adv: 'присл.' };
 const STATUS = { learning: 'вчу', known: 'знав', mastered: 'засвоєно' };
 
@@ -83,6 +94,43 @@ function speak(text) {
   const u = new SpeechSynthesisUtterance(text);
   u.lang = 'en-US'; if (voice) u.voice = voice; u.rate = 0.9;
   speechSynthesis.speak(u);
+}
+
+/* ---------- speech recognition (Safari uses Siri dictation) ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null;
+function listen(w, btn) {
+  const box = document.getElementById('heard-' + w);
+  if (!SR) { box.innerHTML = '<p class="small noc">Цей браузер не вміє розпізнавати мову. Напиши речення текстом нижче.</p>'; btn.closest('.card').querySelector('details.typed').open = true; return; }
+  if (rec) { rec.stop(); return; }
+  rec = new SR();
+  rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+  let text = '', failed = false;
+  btn.classList.add('on'); btn.querySelector('span').textContent = 'Слухаю... натисни, щоб зупинити';
+  rec.onresult = ev => {
+    text = Array.from(ev.results).map(r => r[0].transcript).join(' ').trim();
+    box.innerHTML = `<p class="small">«${esc(text)}»</p>`;
+  };
+  rec.onerror = ev => {
+    failed = true;
+    const why = {
+      'not-allowed': 'Немає доступу до мікрофона. Дозволь його для цього сайту, а на iPhone увімкни Параметри > Загальні > Клавіатура > Диктування.',
+      'service-not-allowed': 'Розпізнавання вимкнене. На iPhone увімкни Параметри > Загальні > Клавіатура > Диктування.',
+      'no-speech': 'Нічого не почув. Натисни ще раз і говори одразу після натискання.',
+      'network': 'Для розпізнавання потрібен інтернет.',
+    }[ev.error] || 'Не вдалося розпізнати (' + ev.error + '). Спробуй ще раз.';
+    box.innerHTML = `<p class="small noc">${esc(why)}</p>`;
+  };
+  rec.onend = () => {
+    rec = null;
+    btn.classList.remove('on'); btn.querySelector('span').textContent = 'Натисни і скажи речення англійською';
+    if (text) {
+      S.words[w].mine = text; save();
+      box.innerHTML = mineHTML(w, text);
+      const ta = btn.closest('.card').querySelector('textarea[data-own]'); if (ta) ta.value = text;
+    } else if (!failed) box.innerHTML = '<p class="small noc">Нічого не почув. Спробуй ще раз.</p>';
+  };
+  try { rec.start(); } catch (e) { rec = null; box.innerHTML = `<p class="small noc">${esc(e.message)}</p>`; }
 }
 
 /* ---------- views ---------- */
@@ -106,9 +154,12 @@ function bodyHTML(e) {
   <div class="label">Приклади (торкнись, щоб почути)</div>
   <ul class="ex">${e.ex.map(x => `<li data-act="say" data-text="${esc(plain(x))}">${exHTML(x)}</li>`).join('')}</ul>
   ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
-  <div class="label">Твоє речення з цим словом</div>
-  <textarea data-own="${esc(e.w)}" placeholder="Напиши своє речення: так слово запам'ятовується краще">${esc(s.mine || '')}</textarea>
-  <div class="saved" id="saved-${esc(e.w)}"></div>`;
+  <div class="label">Скажи своє речення з цим словом</div>
+  <button class="btn mic" data-act="mic" data-w="${esc(e.w)}">${MIC}<span>Натисни і скажи речення англійською</span></button>
+  <div class="heard" id="heard-${esc(e.w)}">${s.mine ? mineHTML(e.w, s.mine) : ''}</div>
+  <details class="typed"><summary>або написати текстом</summary>
+  <textarea data-own="${esc(e.w)}" placeholder="Твоє речення з цим словом">${esc(s.mine || '')}</textarea>
+  <div class="saved" id="saved-${esc(e.w)}"></div></details>`;
 }
 
 function renderToday() {
@@ -128,7 +179,8 @@ function renderToday() {
   view.innerHTML = `<div class="date">${esc(dateStr)}</div>
     <div class="card">${headHTML(e)}
       ${open ? bodyHTML(e) : `<p class="hint">Спершу спробуй згадати, що воно означає, або вгадати з вимови. Потім відкрий.</p>
-        <button class="btn" data-act="open" data-w="${esc(e.w)}">Показати значення</button>`}
+        <div class="row"><button class="btn ghost" data-act="knew" data-w="${esc(e.w)}">Знаю це слово</button>
+        <button class="btn" data-act="open" data-w="${esc(e.w)}">Показати значення</button></div>`}
     </div>
     ${open && s.status === 'learning' && s.stage === 0 && !s.reviews ? `<button class="btn ghost" data-act="knew" data-w="${esc(e.w)}">Я це слово вже знав, дай інше</button>` : ''}
     ${due ? `<button class="btn" data-act="go-review">Повторити слова: ${due}</button>` : ''}
@@ -225,6 +277,7 @@ function renderList() {
 }
 
 function render() {
+  if (rec) { try { rec.abort(); } catch {} rec = null; }
   document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const due = dueList().length;
   document.getElementById('due-badge').textContent = due ? String(due) : '';
@@ -246,6 +299,7 @@ view.addEventListener('click', ev => {
   if (el.tagName === 'A') ev.preventDefault();
   switch (act) {
     case 'say': speak(el.dataset.text); break;
+    case 'mic': if (window.speechSynthesis) speechSynthesis.cancel(); listen(el.dataset.w, el); break;
     case 'open': S.words[el.dataset.w].opened = true; save(); speak(el.dataset.w); render(); break;
     case 'knew': {
       const s = S.words[el.dataset.w];
@@ -288,6 +342,7 @@ view.addEventListener('input', ev => {
   clearTimeout(ownTimer);
   ownTimer = setTimeout(() => {
     S.words[w].mine = ev.target.value; save();
+    const box = document.getElementById('heard-' + w); if (box) box.innerHTML = ev.target.value.trim() ? mineHTML(w, ev.target.value.trim()) : '';
     const m = document.getElementById('saved-' + w); if (m) { m.textContent = 'Збережено'; setTimeout(() => { m.textContent = ''; }, 1500); }
   }, 500);
 });
