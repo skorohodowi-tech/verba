@@ -28,8 +28,8 @@ for (const f of files) {
       if (!m || m.length !== 1) bad(f, w, `ex[${i}] must contain exactly one {target}`);
       else {
         const form = m[0].slice(1, -1).toLowerCase();
-        const stem = w.toLowerCase().slice(0, Math.max(4, w.length - 3));
-        if (!form.startsWith(stem.slice(0, 4))) bad(f, w, `ex[${i}] target "${form}" does not look like a form of ${w}`);
+        const stem = w.toLowerCase().slice(0, Math.min(4, w.length - 1));   // defy -> defied
+        if (!form.startsWith(stem)) bad(f, w, `ex[${i}] target "${form}" does not look like a form of ${w}`);
       }
     });
     const text = JSON.stringify(e);

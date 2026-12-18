@@ -9,9 +9,9 @@ const read = f => JSON.parse(fs.readFileSync(path.join(root, 'data', f), 'utf8')
 const has = f => fs.existsSync(path.join(root, 'data', f));
 
 const seed = read('00_seed.json');
-const band1 = has('10_band1.json') ? read('10_band1.json') : [];
-const band2 = [...(has('20_band2a.json') ? read('20_band2a.json') : []), ...(has('21_band2b.json') ? read('21_band2b.json') : [])];
-const band3 = has('30_band3.json') ? read('30_band3.json') : [];
+const dataFiles = fs.readdirSync(path.join(root, 'data')).filter(f => /^\d\d_.*\.json$/.test(f)).sort();
+const band = d => dataFiles.filter(f => f[0] === d).flatMap(read);
+const band1 = band('1'), band2 = band('2'), band3 = band('3');
 
 // Deterministic shuffle so alphabetical runs (abate, aberration, abhor) do not come in a row.
 function seeded(arr, seedStr) {
@@ -22,17 +22,17 @@ function seeded(arr, seedStr) {
   return a;
 }
 
-// Level test 18.12.2026: words not known goes to review tomorrow; what he knew is re-checked in 21 days.
+// Level test 18.12.2026: unknown words join the normal queue (as daily words, mixed in); known ones are re-checked in 21 days.
 const UNKNOWN = ['meticulous', 'obsequious', 'candid', 'ubiquitous', 'sanguine', 'scrutiny', 'perfunctory', 'mundane',
   'cajole', 'lugubrious', 'ambiguous', 'ostensibly', 'serendipity', 'pusillanimous'];
 const KNOWN = ['ephemeral', 'conundrum', 'pragmatic', 'quintessential', 'eloquent', 'resilient'];
 const SEED = {};
-for (const w of UNKNOWN) SEED[w] = { status: 'learning', stage: 0, seen: '2026-12-18', due: '2026-12-19', lapses: 0, opened: true, src: 'test' };
 for (const w of KNOWN) SEED[w] = { status: 'known', stage: 3, seen: '2026-12-18', due: '2027-01-08', lapses: 0, opened: true, src: 'test' };
 
 // Study order: his own examples first, then C1 words dominate early, with C2 and rare words mixed in (5:3:1).
-const first = seed.filter(e => !SEED[e.w]);               // detrimental, whimsical
-const queues = [seeded(band1, 'b1'), seeded(band2, 'b2'), seeded(band3, 'b3')];
+const first = seed.filter(e => !SEED[e.w] && !UNKNOWN.includes(e.w));   // detrimental, whimsical
+const fromTest = lvl => seed.filter(e => UNKNOWN.includes(e.w) && e.lvl === lvl);
+const queues = [seeded([...band1, ...fromTest(1)], 'b1'), seeded([...band2, ...fromTest(2)], 'b2'), seeded([...band3, ...fromTest(3)], 'b3')];
 const weights = [5, 3, 1];
 const taken = [0, 0, 0];
 const merged = [];

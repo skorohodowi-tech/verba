@@ -16,12 +16,17 @@ const addDays = (s, n) => { const [y, m, d] = s.split('-').map(Number); return y
 /* ---------- state ---------- */
 function load() { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } }
 function init() {
-  const s = { v: 1, created: today(), words: {}, days: {} };
+  const s = { v: 1, mig2: true, created: today(), words: {}, days: {} };
   for (const [w, seed] of Object.entries(window.SEED || {})) if (BY[w]) s.words[w] = { ...seed };
   return s;
 }
 let S = load() || init();
 const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+// v2 (18.12.2026): words from the level test no longer sit in review; untouched ones go back to the daily queue.
+if (!S.mig2) {
+  for (const [w, s] of Object.entries(S.words)) if (s.src === 'test' && s.status === 'learning' && !s.reviews) delete S.words[w];
+  S.mig2 = true;
+}
 save();
 
 const nextNew = () => W.find(e => !S.words[e.w]);
@@ -68,7 +73,7 @@ const SPK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke=
 const MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/></svg>';
 // Does the spoken or typed sentence contain the target word (any form)?
 function usesWord(w, text) {
-  const stem = w.toLowerCase().slice(0, Math.max(4, w.length - 3));
+  const stem = w.toLowerCase().slice(0, Math.min(w.length - 1, Math.max(4, w.length - 3)));   // defy -> defied, cajole -> cajoled
   return String(text).toLowerCase().split(/[^a-z']+/).some(t => t.startsWith(stem));
 }
 function mineHTML(w, text) {

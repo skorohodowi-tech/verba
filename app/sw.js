@@ -1,5 +1,5 @@
 // Offline cache. VERSION is rewritten by tools/build.js on every build.
-const VERSION = '32d9db4901';
+const VERSION = '69f346092e';
 const CACHE = 'slovo-' + VERSION;
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'words.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 
