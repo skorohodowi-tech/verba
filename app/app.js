@@ -172,6 +172,21 @@ function headHTML(e) {
     ${e.say ? `<span class="say">${esc(e.say)}</span>` : ''}${e.ipa ? `<span class="ipa">${esc(e.ipa)}</span>` : ''}<span class="pos">${POS[e.pos] || e.pos}</span>
   </div>`;
 }
+// Where the translation and the definition come from. e.uas: l Oxford/Lingea, c Cambridge (K Dictionaries), s slovnyk.me, w Wiktionary; e.alt: spelling the dictionaries use
+const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
+function sourcesHTML(e) {
+  const w = e.alt || e.w, k = encodeURIComponent(w);
+  const uk = {
+    l: () => 'Oxford/Lingea',
+    c: () => link('https://dictionary.cambridge.org/dictionary/english-ukrainian/' + encodeURIComponent(w.replace(/[ ']/g, '-')), 'Cambridge'),
+    s: () => link('https://slovnyk.me/dict/engukr/' + encodeURIComponent(e.sk || w), 'slovnyk.me'),
+    w: () => link('https://en.wiktionary.org/wiki/' + encodeURIComponent((e.pos === 'idiom' ? e.enw || w : w).replace(/ /g, '_')) + '#Translations', 'Wiktionary'),
+  };
+  const def = e.ens === 'wn' ? link('https://en-word.net/view/lemma/' + encodeURIComponent(e.w), 'Open English WordNet') : link('https://en.wiktionary.org/wiki/' + encodeURIComponent((e.enw || e.w).replace(/ /g, '_')), 'Wiktionary');
+  return `<p class="small src">Переклад: ${e.uas ? [...e.uas].map(x => uk[x]()).join(', ') : 'приблизний, відповідника для цього значення у словниках не знайдено'}</p>
+  <p class="small src">Визначення дослівно: ${def}</p>
+  <p class="small src">Вимова і значення: ${link(e.src, e.src.includes('cambridge') ? 'Cambridge Dictionary' : 'Wiktionary')}</p>`;
+}
 function bodyHTML(e) {
   const s = S.words[e.w] || {};
   return `<p class="ua">${esc(e.ua)}</p>
@@ -180,7 +195,7 @@ function bodyHTML(e) {
   <ul class="ex">${e.ex.map(x => `<li data-act="say" data-text="${esc(plain(x))}">${exHTML(x)}</li>`).join('')}</ul>
   ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
   ${e.show ? `<p class="small src">Звучить у What We Do in the Shadows: сезон ${Number(e.show.slice(1, 3))}, серія ${Number(e.show.slice(4))}</p>` : ''}
-  ${e.src ? `<p class="small src">Звірено: <a href="${esc(e.src)}" target="_blank" rel="noopener">${e.src.includes('cambridge') ? 'Cambridge Dictionary' : 'Wiktionary'}</a></p>` : ''}
+  ${sourcesHTML(e)}
   <div class="label">Скажи своє речення з ${e.pos === 'idiom' ? 'цією ідіомою' : 'цим словом'}</div>
   <button class="btn mic" data-act="mic" data-w="${esc(e.w)}">${MIC}<span>Натисни і скажи речення англійською</span></button>
   <div class="heard" id="heard-${esc(e.w)}">${s.mine ? mineHTML(e.w, s.mine) : ''}</div>

@@ -19,6 +19,9 @@ for (const f of files) {
     }
     if (!['adj', 'noun', 'verb', 'adv', 'prep', 'conj', 'excl', 'idiom'].includes(e.pos)) bad(f, w, 'unknown pos ' + e.pos);
     if (e.src && !/^https:\/\/(dictionary\.cambridge\.org|en\.wiktionary\.org)\//.test(e.src)) bad(f, w, 'src must link to Cambridge or Wiktionary');
+    if (!['wn', 'wk'].includes(e.ens)) bad(f, w, 'ens: the English definition must be quoted from WordNet (wn) or Wiktionary (wk)');
+    if (e.uas !== undefined && !/^[lcsw]+$/.test(e.uas)) bad(f, w, 'uas must list l, c, s, w');
+    if (e.uas === undefined && !idiom && !e.uaown) bad(f, w, 'translation has no dictionary source (uas); set uaown if none exists');
     if (e.show && !/^s\d\de\d\d$/.test(e.show)) bad(f, w, 'show must look like s01e03');
     if (![1, 2, 3].includes(e.lvl)) bad(f, w, 'lvl must be 1|2|3');
     if (e.ipa && !/^\/.+\/$/.test(e.ipa)) bad(f, w, 'ipa must be wrapped in /slashes/');
