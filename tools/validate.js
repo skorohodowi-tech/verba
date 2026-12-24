@@ -13,22 +13,25 @@ for (const f of files) {
   if (!Array.isArray(arr)) { bad(f, '-', 'not an array'); continue; }
   for (const e of arr) {
     const w = e && e.w;
-    for (const k of ['w', 'pos', 'lvl', 'ipa', 'say', 'ua', 'en', 'ex']) {
+    const idiom = e.pos === 'idiom';
+    for (const k of ['w', 'pos', 'lvl', 'ua', 'en', 'ex', 'src', ...(idiom ? [] : ['ipa', 'say'])]) {
       if (e[k] === undefined || e[k] === '') bad(f, w, 'missing ' + k);
     }
-    if (!['adj', 'noun', 'verb', 'adv'].includes(e.pos)) bad(f, w, 'pos must be adj|noun|verb|adv');
+    if (!['adj', 'noun', 'verb', 'adv', 'prep', 'conj', 'excl', 'idiom'].includes(e.pos)) bad(f, w, 'unknown pos ' + e.pos);
+    if (e.src && !/^https:\/\/(dictionary\.cambridge\.org|en\.wiktionary\.org)\//.test(e.src)) bad(f, w, 'src must link to Cambridge or Wiktionary');
+    if (e.show && !/^s\d\de\d\d$/.test(e.show)) bad(f, w, 'show must look like s01e03');
     if (![1, 2, 3].includes(e.lvl)) bad(f, w, 'lvl must be 1|2|3');
     if (e.ipa && !/^\/.+\/$/.test(e.ipa)) bad(f, w, 'ipa must be wrapped in /slashes/');
     if (e.ipa && !e.ipa.includes('ˈ')) bad(f, w, 'ipa has no primary stress mark ˈ');
     if (e.say && !/[А-ЯІЇЄҐ]{1,}/.test(e.say)) bad(f, w, 'say has no UPPERCASE stressed syllable');
     if (e.say && /[a-z]/i.test(e.say)) bad(f, w, 'say must be Cyrillic only');
-    if (!Array.isArray(e.ex) || e.ex.length !== 3) bad(f, w, 'ex must have exactly 3 sentences');
+    if (!Array.isArray(e.ex) || e.ex.length < 2 || e.ex.length > 3) bad(f, w, 'ex must have 2 or 3 sentences');
     else e.ex.forEach((s, i) => {
       const m = s.match(/\{([^}]+)\}/g);
       if (!m || m.length !== 1) bad(f, w, `ex[${i}] must contain exactly one {target}`);
       else {
         const form = m[0].slice(1, -1).toLowerCase();
-        const stem = w.toLowerCase().slice(0, Math.min(4, w.length - 1));   // defy -> defied
+        const stem = idiom ? '' : w.toLowerCase().slice(0, Math.min(4, w.length - 1));   // defy -> defied
         if (!form.startsWith(stem)) bad(f, w, `ex[${i}] target "${form}" does not look like a form of ${w}`);
       }
     });
@@ -39,5 +42,5 @@ for (const f of files) {
     else seen.set(key, f);
   }
 }
-console.log(`${seen.size} words, ${problems} problems`);
+console.log(`${seen.size} entries, ${problems} problems`);
 process.exit(problems ? 1 : 0);

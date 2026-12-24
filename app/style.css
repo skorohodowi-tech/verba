@@ -85,3 +85,16 @@ details { margin-top: 18px; } summary { color: var(--muted); }
 .mine { display: flex; align-items: center; gap: 10px; font-family: var(--serif); font-size: 18px; }
 .okc { color: var(--good); } .noc { color: var(--bad); }
 details.typed { margin-top: 10px; } details.typed textarea { margin-top: 8px; }
+
+.word.idiom { font-size: 32px; }
+.seg { display: flex; background: var(--line); border-radius: 12px; padding: 3px; margin-bottom: 14px; }
+.seg button { flex: 1; border: 0; background: none; color: var(--muted); font: inherit; font-size: 15px; padding: 9px; border-radius: 10px; }
+.seg button.on { background: var(--card); color: var(--ink); font-weight: 600; }
+.src { margin: 12px 0 0; } a { color: var(--accent); }
+
+.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.tile { min-height: 72px; border: 1px solid var(--line); border-bottom-width: 3px; background: var(--card); color: var(--ink);
+  border-radius: 14px; padding: 10px 8px; font: inherit; font-size: 16px; line-height: 1.25; overflow-wrap: anywhere; touch-action: manipulation; }
+.tile.sel { border-color: var(--accent); background: var(--soft); }
+.tile.wrong { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 14%, var(--card)); }
+.tile.done { border-color: var(--good); color: var(--good); opacity: .4; }
