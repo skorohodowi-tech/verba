@@ -31,7 +31,8 @@ if (!S.mig2) {
 }
 save();
 
-const nextNew = kind => W.find(e => !S.words[e.w] && kindOf(e.w) === kind);
+// A word never opened on its own day is offered again before anything new, and is not reviewed until it has been seen.
+const nextNew = kind => W.find(e => kindOf(e.w) === kind && (!S.words[e.w] || (fresh(e.w) && !(S.days[today()] || []).includes(e.w))));
 function takeNew(t, kind) {
   const e = nextNew(kind);
   if (!e) return null;
@@ -48,13 +49,14 @@ function todayWords() {
 function dueList() {
   const t = today();
   return Object.entries(S.words)
-    .filter(([w, s]) => BY[w] && s.due && s.due <= t && s.status !== 'mastered')
+    .filter(([w, s]) => BY[w] && s.due && s.due <= t && s.status !== 'mastered' && !fresh(w))
     .sort((a, b) => a[1].due.localeCompare(b[1].due))
     .map(([w]) => w);
 }
 function grade(w, ok) {
   const t = today(), s = S.words[w];
   s.last = t; s.reviews = (s.reviews || 0) + 1;
+  S.rev = { [t]: ((S.rev && S.rev[t]) || 0) + 1 };   // reviewed today, for the day plan
   if (ok) {
     s.stage += 1;
     if (s.stage >= INTERVALS.length) { s.status = 'mastered'; s.due = null; }
@@ -80,6 +82,11 @@ const plain = s => s.replace(/[{}]/g, '');
 const exHTML = s => esc(s).replace(/\{([^}]+)\}/g, '<b>$1</b>');
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const pick = a => a[Math.floor(Math.random() * a.length)];
+const ico = (d, n = 24) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const I = {
+  check: ico('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 18), close: ico('<path d="M6 6l12 12M18 6 6 18"/>', 20), back: ico('<path d="m15 5-7 7 7 7"/>'), next: ico('<path d="m9 6 6 6-6 6"/>', 18),
+  gear: ico('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+};
 const SPK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
 const MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/></svg>';
 // Does the spoken or typed sentence contain the target word (any form)?
@@ -101,7 +108,6 @@ function mineHTML(w, text) {
     <p class="small ${ok ? 'okc' : 'noc'}">${ok ? 'Розпізнано: вимова зрозуміла.' : '«' + esc(w) + '» у реченні не розпізнано. Спробуй ще раз, чіткіше.'}</p>`;
 }
 const POS = { adj: 'прикм.', noun: 'ім.', verb: 'дієсл.', adv: 'присл.', prep: 'прийм.', conj: 'спол.', excl: 'вигук', idiom: 'ідіома' };
-const STATUS = { learning: 'вчу', known: 'знав', mastered: 'засвоєно' };
 
 /* ---------- speech (iOS system voice) ---------- */
 let voice = null;
@@ -125,7 +131,7 @@ const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 let rec = null;
 function listen(w, btn) {
   const box = document.getElementById('heard-' + w);
-  if (!SR) { box.innerHTML = '<p class="small noc">Цей браузер не вміє розпізнавати мову. Напиши речення текстом нижче.</p>'; btn.closest('.card').querySelector('details.typed').open = true; return; }
+  if (!SR) { box.innerHTML = '<p class="small noc">Цей браузер не вміє розпізнавати мову. Напиши речення текстом нижче.</p>'; btn.closest('.own').querySelector('details.typed').open = true; return; }
   if (rec) { rec.stop(); return; }
   rec = new SR();
   rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
@@ -147,35 +153,89 @@ function listen(w, btn) {
   };
   rec.onend = () => {
     rec = null;
-    btn.classList.remove('on'); btn.querySelector('span').textContent = 'Натисни і скажи речення англійською';
+    btn.classList.remove('on'); btn.querySelector('span').textContent = MIC_TXT;
     if (text) {
       S.words[w].mine = text; save();
       box.innerHTML = mineHTML(w, text);
-      const ta = btn.closest('.card').querySelector('textarea[data-own]'); if (ta) ta.value = text;
+      const ta = btn.closest('.own').querySelector('textarea[data-own]'); if (ta) ta.value = text;
     } else if (!failed) box.innerHTML = '<p class="small noc">Нічого не почув. Спробуй ще раз.</p>';
   };
   try { rec.start(); } catch (e) { rec = null; box.innerHTML = `<p class="small noc">${esc(e.message)}</p>`; }
 }
 
-/* ---------- views ---------- */
-const view = document.getElementById('view');
-let tab = (location.hash || '#today').slice(1);
-let todayKind = 'word';       // word | idiom
-let todayIdx = null;          // which of today's words is shown
-let detail = null;            // word opened from the list
-let session = null;           // review session
-
-function headHTML(e) {
-  return `<h1 class="word${e.pos === 'idiom' ? ' idiom' : ''}">${esc(e.w)}</h1>
-  <div class="pron">
-    <button class="speak" data-act="say" data-text="${esc(e.w)}" aria-label="Озвучити">${SPK}</button>
-    ${e.say ? `<span class="say">${esc(e.say)}</span>` : ''}${e.ipa ? `<span class="ipa">${esc(e.ipa)}</span>` : ''}<span class="pos">${POS[e.pos] || e.pos}</span>
-  </div>`;
+/* ---------- wording ---------- */
+const plural = (n, one, few, many) => { const a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; };
+const nWords = n => `${n} ${plural(n, 'слово', 'слова', 'слів')}`;
+const nDays = n => `${n} ${plural(n, 'день', 'дні', 'днів')}`;
+const dayNo = s => { const [y, m, d] = s.split('-').map(Number); return Math.round(Date.UTC(y, m - 1, d) / 864e5); };
+function whenText(due) {
+  const n = dayNo(due) - dayNo(today());
+  return n <= 0 ? 'сьогодні' : n === 1 ? 'завтра' : `за ${nDays(n)}`;
 }
+const nextText = w => { const s = S.words[w]; return s.status === 'mastered' || !s.due ? 'Засвоєно, більше не питатиму' : `Повторимо ${whenText(s.due)}`; };
+
+/* ---------- navigation: #today #lesson/word #lesson/idiom #session #practice #words #w/<word> #settings ---------- */
+const view = document.getElementById('view'), tabs = document.getElementById('tabs');
+const OLD = { review: 'practice', list: 'words' };
+const path = () => { const h = decodeURIComponent(location.hash.slice(1)) || 'today'; return OLD[h] || h; };
+const depth = () => (history.state && history.state.n) || 0;
+function go(h) { history.pushState({ n: depth() + 1 }, '', '#' + encodeURIComponent(h)); render(); window.scrollTo(0, 0); }
+function swap(h) { history.replaceState(history.state, '', '#' + encodeURIComponent(h)); render(); window.scrollTo(0, 0); }
+function back(fallback) { if (depth() > 0) history.back(); else swap(fallback); }
+window.addEventListener('popstate', () => { render(); window.scrollTo(0, 0); });
+
+/* ---------- toast with undo ---------- */
+let toastTimer = null, undoState = null;
+function toast(text, before) {
+  const t = document.getElementById('toast');
+  undoState = before || null;
+  t.innerHTML = `<span>${esc(text)}</span>${before ? '<button data-undo>Скасувати</button>' : ''}`;
+  t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 6000);
+}
+document.getElementById('toast').addEventListener('click', ev => {
+  if (!ev.target.closest('[data-undo]') || !undoState) return;
+  S = JSON.parse(undoState); undoState = null; save();
+  document.getElementById('toast').classList.remove('on'); render();
+});
+
+/* ---------- the day plan ---------- */
+let session = null;           // review session
+const ofKind = k => todayWords().filter(w => kindOf(w) === k);
+const fresh = w => S.words[w].status === 'learning' && !S.words[w].opened && !S.words[w].reviews;
+const pending = k => ofKind(k).some(fresh);
+function nextStep() {
+  for (const k of KINDS) if (pending(k)) return 'lesson/' + k;
+  return dueList().length ? 'session' : null;
+}
+const STEP = { 'lesson/word': 'слово дня', 'lesson/idiom': 'ідіома дня', session: 'повторення' };
+function dayDone(d) {
+  if (S.done && S.done[d]) return true;
+  const l = (S.days[d] || []).filter(w => S.words[w]);
+  return d < today() && l.length > 0 && l.every(w => !fresh(w));
+}
+function weekHTML() {
+  const t = today(), wd = (new Date().getDay() + 6) % 7;
+  return `<ol class="week" aria-label="Цей тиждень">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map((n, i) => {
+    const d = addDays(t, i - wd), done = dayDone(d);
+    return `<li class="${done ? 'done' : ''}${d === t ? ' now' : ''}" aria-label="${n}: ${done ? 'виконано' : d > t ? 'попереду' : d === t ? 'сьогодні' : 'пропущено'}"><span>${n}</span><i>${done ? I.check : ''}</i></li>`;
+  }).join('')}</ol>`;
+}
+
+/* ---------- shared pieces ---------- */
+const speakBtn = (text, cls = '') => `<button class="speak ${cls}" data-act="say" data-text="${esc(text)}" aria-label="Прослухати: ${esc(text)}">${SPK}</button>`;
+function headHTML(e) {
+  return `<div class="head"><div><h1 class="word${e.pos === 'idiom' ? ' idiom' : ''}" lang="en">${esc(e.w)}</h1>
+    <p class="pron">${e.say ? `<span class="say">${esc(e.say)}</span>` : ''}${e.ipa ? `<span class="ipa">${esc(e.ipa)}</span>` : ''}<span class="pos">${POS[e.pos] || e.pos}</span></p></div>
+    ${speakBtn(e.w, 'big')}</div>`;
+}
+const meaningHTML = e => `<p class="ua">${esc(e.ua)}${e.uas ? '' : ' <span class="tag warn">приблизно</span>'}</p><p class="en" lang="en">${esc(e.en)}</p>`;
+const exRow = x => `<li><button data-act="say" data-text="${esc(plain(x))}"><span lang="en">${exHTML(x)}</span>${SPK}</button></li>`;
+
 // Where the translation and the definition come from. e.uas: l Oxford/Lingea, c Cambridge (K Dictionaries), s slovnyk.me, w Wiktionary; e.alt: spelling the dictionaries use
 const link = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener">${t}</a>`;
 function sourcesHTML(e) {
-  const w = e.alt || e.w, k = encodeURIComponent(w);
+  const w = e.alt || e.w;
   const uk = {
     l: () => 'Oxford/Lingea',
     c: () => link('https://dictionary.cambridge.org/dictionary/english-ukrainian/' + encodeURIComponent(w.replace(/[ ']/g, '-')), 'Cambridge'),
@@ -183,54 +243,72 @@ function sourcesHTML(e) {
     w: () => link('https://en.wiktionary.org/wiki/' + encodeURIComponent((e.pos === 'idiom' ? e.enw || w : w).replace(/ /g, '_')) + '#Translations', 'Wiktionary'),
   };
   const def = e.ens === 'wn' ? link('https://en-word.net/view/lemma/' + encodeURIComponent(e.w), 'Open English WordNet') : link('https://en.wiktionary.org/wiki/' + encodeURIComponent((e.enw || e.w).replace(/ /g, '_')), 'Wiktionary');
-  return `<p class="small src">Переклад: ${e.uas ? [...e.uas].map(x => uk[x]()).join(', ') : 'приблизний, відповідника для цього значення у словниках не знайдено'}</p>
-  <p class="small src">Визначення дослівно: ${def}</p>
-  <p class="small src">Вимова і значення: ${link(e.src, e.src.includes('cambridge') ? 'Cambridge Dictionary' : 'Wiktionary')}</p>`;
+  return `<details class="src"><summary>Джерела</summary>
+    <p>Переклад: ${e.uas ? [...e.uas].map(x => uk[x]()).join(', ') : 'приблизний, відповідника для цього значення у словниках не знайдено'}</p>
+    <p>Визначення дослівно: ${def}</p>
+    <p>Вимова і значення: ${link(e.src, e.src.includes('cambridge') ? 'Cambridge Dictionary' : 'Wiktionary')}</p></details>`;
 }
+const MIC_TXT = 'Сказати речення';
 function bodyHTML(e) {
   const s = S.words[e.w] || {};
-  return `<p class="ua">${esc(e.ua)}</p>
-  <p class="en">${esc(e.en)}</p>
-  <div class="label">Приклади (торкнись, щоб почути)</div>
-  <ul class="ex">${e.ex.map(x => `<li data-act="say" data-text="${esc(plain(x))}">${exHTML(x)}</li>`).join('')}</ul>
-  ${e.note ? `<div class="note">${esc(e.note)}</div>` : ''}
-  ${e.show ? `<p class="small src">Звучить у What We Do in the Shadows: сезон ${Number(e.show.slice(1, 3))}, серія ${Number(e.show.slice(4))}</p>` : ''}
-  ${sourcesHTML(e)}
-  <div class="label">Скажи своє речення з ${e.pos === 'idiom' ? 'цією ідіомою' : 'цим словом'}</div>
-  <button class="btn mic" data-act="mic" data-w="${esc(e.w)}">${MIC}<span>Натисни і скажи речення англійською</span></button>
-  <div class="heard" id="heard-${esc(e.w)}">${s.mine ? mineHTML(e.w, s.mine) : ''}</div>
-  <details class="typed"><summary>або написати текстом</summary>
-  <textarea data-own="${esc(e.w)}" placeholder="Твоє речення">${esc(s.mine || '')}</textarea>
-  <div class="saved" id="saved-${esc(e.w)}"></div></details>`;
+  return `${meaningHTML(e)}
+  <h2>Приклади</h2>
+  <ul class="ex">${e.ex.map(exRow).join('')}</ul>
+  ${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}
+  ${e.show ? `<p class="small">Звучить у What We Do in the Shadows: сезон ${Number(e.show.slice(1, 3))}, серія ${Number(e.show.slice(4))}</p>` : ''}
+  <section class="own"><h2>Твоє речення <span>за бажанням</span></h2>
+    <button class="btn soft mic" data-act="mic" data-w="${esc(e.w)}">${MIC}<span>${MIC_TXT}</span></button>
+    <div class="heard" id="heard-${esc(e.w)}" aria-live="polite">${s.mine ? mineHTML(e.w, s.mine) : ''}</div>
+    <details class="typed"><summary>Написати текстом</summary>
+    <textarea data-own="${esc(e.w)}" lang="en" placeholder="Речення англійською" aria-label="Твоє речення">${esc(s.mine || '')}</textarea>
+    <div class="saved" id="saved-${esc(e.w)}" aria-live="polite"></div></details></section>
+  ${sourcesHTML(e)}`;
+}
+const topbar = (mid, close = 'close') => `<header class="top"><button class="icon" data-act="${close}" aria-label="${close === 'close' ? 'Закрити' : 'Назад'}">${close === 'close' ? I.close : I.back}</button>${mid}<span class="icon"></span></header>`;
+
+/* ---------- Today ---------- */
+function renderToday() {
+  todayWords();
+  const step = nextStep(), due = dueList().length, t = today();
+  if (!step && !(S.done && S.done[t])) { (S.done = S.done || {})[t] = 1; save(); }
+  const d0 = new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
+  const rows = KINDS.map(k => {
+    const l = ofKind(k), w = l.find(fresh) || l[l.length - 1], name = k === 'idiom' ? 'Ідіома дня' : 'Слово дня';
+    if (!w) return { done: true, name, title: k === 'idiom' ? 'Усі ідіоми вже в роботі' : 'Усі слова вже в роботі' };
+    const done = !fresh(w);
+    return { done, name, title: w, en: true, sub: done ? BY[w].ua : '', act: done ? 'detail' : 'step', arg: done ? w : 'lesson/' + k };
+  });
+  const reviewed = (S.rev && S.rev[t]) || 0;
+  rows.push(due ? { done: false, name: 'Повторення', title: `${nWords(due)} на сьогодні`, act: 'step', arg: 'session' }
+    : { done: true, name: 'Повторення', title: reviewed ? `Повторено ${nWords(reviewed)}` : 'На сьогодні немає' });
+  const left = rows.filter(r => !r.done).length, first = rows.findIndex(r => !r.done);
+  const soon = Object.values(S.words).filter(s => s.due && s.due === addDays(t, 1) && s.status !== 'mastered').length;
+  view.innerHTML = `<header class="title"><div><p class="date">${esc(d0.charAt(0).toUpperCase() + d0.slice(1))}</p><h1>Сьогодні</h1></div>
+      <button class="icon" data-act="nav" data-to="settings" aria-label="Налаштування">${I.gear}</button></header>
+    ${weekHTML()}
+    ${S.tip ? '' : `<div class="tip"><p><b>Як це працює.</b> Щодня три короткі кроки: нове слово, нова ідіома і повторення. Вивчене повертається через 1, 3, 7 і 21 день, далі рідше, щоб не забулося.</p><button data-act="tip">Зрозуміло</button></div>`}
+    <ol class="plan">${rows.map((r, i) => `<li class="${r.done ? 'done' : i === first ? 'next' : ''}">
+      <${r.act ? `button data-act="${r.act}" data-arg="${esc(r.arg)}"` : 'div'} class="row"><i class="mark">${r.done ? I.check : i + 1}</i>
+      <span class="txt"><small>${r.name}</small><b class="${r.en ? 'serif' : ''}" ${r.en ? 'lang="en"' : ''}>${esc(r.title)}</b>${r.sub ? `<em>${esc(r.sub)}</em>` : ''}</span>${r.act ? I.next : ''}</${r.act ? 'button' : 'div'}></li>`).join('')}</ol>
+    ${step ? `<button class="btn cta" data-act="step" data-arg="${step}">${left === 3 || (left === 2 && !reviewed && rows[2].done) ? 'Почати' : 'Продовжити'}: ${STEP[step]}</button>`
+      : `<div class="alldone"><b>На сьогодні все</b><p>${soon ? `Завтра повторимо ${nWords(soon)} і додамо нове.` : 'Завтра буде нове слово та ідіома.'}</p></div>
+        <h2>Хочеш ще?</h2><div class="pair">${nextNew('word') ? '<button class="btn soft" data-act="more" data-k="word">Ще слово</button>' : ''}${nextNew('idiom') ? '<button class="btn soft" data-act="more" data-k="idiom">Ще ідіома</button>' : ''}</div>`}`;
 }
 
-function renderToday() {
-  const all = todayWords(), idiom = todayKind === 'idiom';
-  const list = all.filter(w => kindOf(w) === todayKind);
-  const d0 = new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
-  const dateStr = d0.charAt(0).toUpperCase() + d0.slice(1);
-  const due = dueList().length;
-  const top = `<div class="date">${esc(dateStr)}</div>
-    <div class="seg">${KINDS.map(k => `<button class="${k === todayKind ? 'on' : ''}" data-act="kind" data-k="${k}">${k === 'idiom' ? 'Ідіома дня' : 'Слово дня'}</button>`).join('')}</div>`;
-  if (!list.length) {
-    view.innerHTML = `${top}
-      <div class="empty"><div class="big">${idiom ? 'Нові ідіоми' : 'Нові слова'} закінчились</div>Усе вже в роботі. Продовжуй повторення.</div>
-      ${due ? `<button class="btn" data-act="go-review">Повторити: ${due}</button>` : ''}`;
-    return;
-  }
-  if (todayIdx === null || todayIdx >= list.length) todayIdx = list.length - 1;
-  const e = BY[list[todayIdx]], s = S.words[e.w];
-  const open = !!s.opened;
-  view.innerHTML = `${top}
-    <div class="card">${headHTML(e)}
-      ${open ? bodyHTML(e) : `<p class="hint">Спершу спробуй згадати або вгадати, що це означає. Потім відкрий.</p>
-        <div class="row"><button class="btn ghost" data-act="knew" data-w="${esc(e.w)}">${idiom ? 'Знаю цю ідіому' : 'Знаю це слово'}</button>
-        <button class="btn" data-act="open" data-w="${esc(e.w)}">Показати значення</button></div>`}
-    </div>
-    ${open && s.status === 'learning' && s.stage === 0 && !s.reviews ? `<button class="btn ghost" data-act="knew" data-w="${esc(e.w)}">${idiom ? 'Я цю ідіому вже знав, дай іншу' : 'Я це слово вже знав, дай інше'}</button>` : ''}
-    ${due ? `<button class="btn" data-act="go-review">Повторити: ${due}</button>` : ''}
-    ${list.length > 1 ? `<p class="small">Сьогодні: ${list.map((w, i) => i === todayIdx ? `<b>${esc(w)}</b>` : `<a href="#" data-act="show-today" data-i="${i}">${esc(w)}</a>`).join(', ')}</p>` : ''}
-    ${open && nextNew(todayKind) ? `<button class="btn ghost" data-act="more">${idiom ? 'Ще одна ідіома сьогодні' : 'Ще одне слово сьогодні'}</button>` : ''}`;
+/* ---------- Lesson: one new word or idiom ---------- */
+function renderLesson(kind) {
+  const l = ofKind(kind), idiom = kind === 'idiom';
+  const w = l.find(fresh) || l[l.length - 1];
+  if (!w) { swap('today'); return; }
+  const e = BY[w], s = S.words[w], open = !fresh(w), step = nextStep();
+  const now = KINDS.indexOf(kind);
+  const mid = `<div class="steps" role="img" aria-label="Крок ${now + 1} з 3">${[0, 1, 2].map(i => `<i class="${i < now || (i === now && open) ? 'on' : i === now ? 'half' : ''}"></i>`).join('')}</div>`;
+  view.innerHTML = `${topbar(mid)}
+    <p class="kicker">${idiom ? 'Ідіома дня' : 'Слово дня'}</p>
+    <div class="card">${headHTML(e)}${open ? bodyHTML(e) : '<p class="hint">Спробуй здогадатися, що це означає. Потім перевір себе.</p>'}</div>
+    <footer class="bar">${open
+      ? `<button class="btn" data-act="advance">${step ? 'Далі: ' + STEP[step] : 'Готово'}</button>${s.status === 'learning' && !s.reviews ? `<button class="btn text" data-act="knew" data-w="${esc(w)}">Я це вже знав, дай інше</button>` : ''}`
+      : `<button class="btn" data-act="open" data-w="${esc(w)}">Показати значення</button><button class="btn text" data-act="knew" data-w="${esc(w)}">${idiom ? 'Знаю цю ідіому' : 'Знаю це слово'}</button>`}</footer>`;
 }
 
 /* ---------- pairs: match Ukrainian and English tiles ---------- */
@@ -263,10 +341,8 @@ function pairsHTML(q) {
     if (q.done.includes(w)) cls.push('done'); else if (q.bad && q.bad.includes(id)) cls.push('wrong'); else if (q.sel === id) cls.push('sel');
     return `<button class="${cls.join(' ')}" data-act="tile" data-side="${side}" data-w="${esc(w)}" ${q.done.includes(w) ? 'disabled' : ''}>${esc(side === 'u' ? BY[w].ua : w)}</button>`;
   };
-  const lost = q.miss.length ? `Сплутано, повернеться завтра: ${q.miss.map(esc).join(', ')}` : 'Усі пари без помилок';
-  return `<div class="label">З'єднай пари</div>
-    <div class="pairs">${q.left.map((w, i) => tile(w, 'u') + tile(q.right[i], 'e')).join('')}</div>
-    ${q.answered ? `<p class="verdict ${q.miss.length ? 'no' : 'ok'}">${lost}</p>` : ''}`;
+  return `<p class="kicker">З'єднай пари</p>${q.done.length || q.sel || q.miss.length ? '' : '<p class="small tiphint">Торкнись перекладу, а потім слова.</p>'}
+    <div class="pairs">${q.left.map((w, i) => tile(w, 'u') + tile(q.right[i], 'e')).join('')}</div>`;
 }
 function tapTile(q, side, w) {
   if (q.answered || q.done.includes(w)) return;
@@ -280,14 +356,14 @@ function tapTile(q, side, w) {
       q.answered = 'done';
       for (const x of q.words) {
         const ok = !q.miss.includes(x);
-        if (ok) session.ok++;
+        if (ok) session.ok++; else session.miss.push(x);
         if (q.graded.includes(x)) grade(x, ok); else if (!ok) bringBack(x);
       }
     }
   } else {
     for (const x of [other, w]) if (!q.miss.includes(x)) q.miss.push(x);
     q.bad = [q.sel, side + w]; q.sel = null;
-    setTimeout(() => { if (q.bad && tab === 'review' && session && session.items[session.i] === q) { q.bad = null; render(); } }, 600);
+    setTimeout(() => { if (q.bad && session && session.items[session.i] === q) { q.bad = null; render(); } }, 600);
   }
   render();
 }
@@ -314,151 +390,196 @@ function reviewItems(due) {
   const inPairs = q ? q.graded : [];
   return [...(q ? [q] : []), ...due.filter(w => !inPairs.includes(w)).map(makeQuestion)];
 }
-const startSession = (items, practice) => ({ items, practice, i: 0, ok: 0, total: items.reduce((n, q) => n + (q.type === 'pairs' ? q.words.length : 1), 0) });
-const practiceBtn = cls => seenWords().length >= PAIRS_MIN ? `<button class="btn ${cls}" data-act="practice">Тренування: з'єднай пари</button>` : '';
+const startSession = (items, practice) => ({ items, practice, i: 0, ok: 0, miss: [], total: items.reduce((n, q) => n + (q.type === 'pairs' ? q.words.length : 1), 0) });
 
-function renderReview() {
+/* ---------- Practice tab ---------- */
+function renderPractice() {
+  const due = dueList().length, canPairs = seenWords().length >= PAIRS_MIN;
+  const next = Object.entries(S.words).filter(([w, s]) => BY[w] && s.due && s.status !== 'mastered' && !fresh(w)).map(([, s]) => s.due).sort()[0];
+  const hard = seenWords().filter(w => (S.words[w].lapses || 0) > 0 && S.words[w].status !== 'mastered').sort((a, b) => S.words[b].lapses - S.words[a].lapses).slice(0, 5);
+  view.innerHTML = `<header class="title"><h1>Практика</h1></header>
+    <section class="card">
+      <h2 class="first">Повторення за розкладом</h2>
+      ${due ? `<p class="lead">${nWords(due)} на сьогодні</p><p class="small">Згадуй значення з пам'яті. Що забудеш, повернеться завтра.</p><button class="btn" data-act="step" data-arg="session">Повторити</button>`
+        : `<p class="lead">На сьогодні все повторено</p><p class="small">${next ? `Наступне повторення: ${whenText(next)}.` : "Слова з'являться тут наступного дня після знайомства."}</p>`}
+    </section>
+    <section class="card">
+      <h2 class="first">З'єднай пари</h2>
+      <p class="small">${canPairs ? 'Швидка гра зі знайомими словами. Правильні відповіді розклад не змінюють, сплутане повернеться завтра.' : `Відкриється, коли вивчиш ${nWords(PAIRS_MIN)}. Зараз: ${seenWords().length}.`}</p>
+      ${canPairs ? `<button class="btn ${due ? 'soft' : ''}" data-act="practice">Грати</button>` : ''}
+    </section>
+    ${hard.length ? `<h2>Найважчі для тебе</h2><ul class="list">${hard.map(rowHTML).join('')}</ul>` : ''}`;
+}
+
+/* ---------- Review session ---------- */
+function renderSession() {
   if (!session) {
     const due = dueList();
-    if (!due.length) {
-      const next = Object.values(S.words).filter(s => s.due).map(s => s.due).sort()[0];
-      view.innerHTML = `<div class="empty"><div class="big">На сьогодні все повторено</div>${next ? `Наступне повторення: ${esc(next.split('-').reverse().join('.'))}` : 'Повторень поки немає.'}</div>${practiceBtn('')}`;
-      return;
-    }
+    if (!due.length) { swap('practice'); return; }
     session = startSession(reviewItems(due.slice(0, REVIEW_CAP)), false);
   }
   const { items, i } = session;
   if (i >= items.length) {
-    const left = dueList().length;
-    view.innerHTML = `<div class="empty"><div class="big">Готово: ${session.ok} з ${session.total}</div>
-      ${session.practice ? 'Сплутані слова повернуться завтра.' : "Помилки повернуться завтра, правильні слова з'являться пізніше."}</div>
-      ${left ? `<button class="btn" data-act="new-session">Ще ${Math.min(left, REVIEW_CAP)} повторень</button>` : ''}
-      ${practiceBtn(left ? 'ghost' : '')}
-      <button class="btn ghost" data-act="go-today">До слова дня</button>`;
+    const left = dueList().length, miss = session.miss, step = nextStep();
+    view.innerHTML = `${topbar('')}
+      <div class="finish"><i class="mark big">${I.check}</i><h1>${session.ok} з ${session.total}</h1>
+        <p>${miss.length ? 'Ці слова повернуться завтра:' : 'Без жодної помилки.'}</p></div>
+      ${miss.length ? `<ul class="list">${miss.map(rowHTML).join('')}</ul>` : ''}
+      <footer class="bar">${left && !session.practice ? `<button class="btn" data-act="new-session">Ще ${nWords(Math.min(left, REVIEW_CAP))}</button><button class="btn text" data-act="close">На сьогодні досить</button>`
+        : session.practice ? '<button class="btn" data-act="close">Готово</button><button class="btn text" data-act="practice">Ще раз</button>'
+        : `<button class="btn" data-act="advance">${step ? 'Далі: ' + STEP[step] : 'Готово'}</button>`}</footer>`;
     return;
   }
-  const q = items[i], e = q.w && BY[q.w];
-  const bar = `<div class="progress"><div style="width:${(i / items.length) * 100}%"></div></div>`;
-  let body = '';
-  if (q.type === 'pairs') body = pairsHTML(q);
-  else if (q.type === 'recall') {
-    body = `<div class="card">${headHTML(e)}
-      ${q.answered === null ? `<p class="hint">Згадай значення, потім перевір себе.</p><button class="btn" data-act="reveal-recall">Перевірити</button>`
-        : `<p class="ua">${esc(e.ua)}</p><p class="en">${esc(e.en)}</p><ul class="ex"><li data-act="say" data-text="${esc(plain(q.ex))}">${exHTML(q.ex)}</li></ul>`}
-    </div>
-    ${q.answered === 'shown' ? `<div class="row"><button class="btn bad" data-act="self" data-ok="0">Не згадав</button><button class="btn good" data-act="self" data-ok="1">Згадав</button></div>` : ''}`;
+  const q = items[i], e = q.w && BY[q.w], answered = q.answered !== null && q.answered !== 'shown';
+  const pct = ((i + (answered ? 1 : 0)) / items.length) * 100;
+  const mid = `<div class="progress" role="progressbar" aria-label="Питання ${i + 1} з ${items.length}" aria-valuemin="0" aria-valuemax="${items.length}" aria-valuenow="${i + 1}"><div style="width:${pct}%"></div></div>`;
+  let body = '', foot = '';
+  if (q.type === 'pairs') {
+    body = pairsHTML(q);
+    if (answered) foot = sheet(!q.miss.length, q.miss.length ? 'Є сплутані пари' : 'Усі пари правильні', q.miss.length ? `Повернуться завтра: ${q.miss.map(esc).join(', ')}` : '');
+  } else if (q.type === 'recall') {
+    const s = S.words[q.w], after = s.stage + 1 >= INTERVALS.length ? 'засвоєно' : `за ${nDays(INTERVALS[s.stage + 1])}`;
+    body = `<p class="kicker">Згадай значення</p><div class="card">${headHTML(e)}${q.answered === null ? '<p class="hint">Скажи значення подумки, потім перевір себе.</p>' : `${meaningHTML(e)}<ul class="ex">${exRow(q.ex)}</ul>`}</div>`;
+    foot = q.answered === null ? '<footer class="bar"><button class="btn" data-act="reveal-recall">Показати відповідь</button></footer>'
+      : `<footer class="bar"><p class="ask">Згадав ще до підказки?</p><div class="pair"><button class="btn bad" data-act="self" data-ok="0">Ні<small>завтра</small></button><button class="btn good" data-act="self" data-ok="1">Так<small>${after}</small></button></div></footer>`;
   } else {
-    const prompt = q.type === 'cloze'
-      ? `<div class="label">Встав ${e.pos === 'idiom' ? 'пропущену ідіому' : 'пропущене слово'}</div><p class="q">${esc(q.ex).replace(/\{[^}]+\}/, '<span class="blank">&nbsp;</span>')}</p>`
-      : `<div class="label">${e.pos === 'idiom' ? 'Яка ідіома' : 'Яке слово'} означає</div><p class="q">${esc(e.ua)}</p>`;
-    const opts = q.opts.map(o => {
-      let cls = 'opt';
-      if (q.answered !== null) { if (o === q.w) cls += ' right'; else if (o === q.answered) cls += ' wrong'; }
-      return `<button class="${cls}" data-act="answer" data-o="${esc(o)}" ${q.answered !== null ? 'disabled' : ''}>${esc(o)}</button>`;
-    }).join('');
-    body = `<div class="card">${prompt}<div class="opts">${opts}</div>
-      ${q.answered !== null ? `<p class="verdict ${q.answered === q.w ? 'ok' : 'no'}">${q.answered === q.w ? 'Правильно' : 'Ні, правильно: ' + esc(q.w)}</p>
-        <div class="pron"><button class="speak" data-act="say" data-text="${esc(q.w)}">${SPK}</button><span class="say">${esc(e.say || e.w)}</span></div>
-        <p class="en" style="margin-top:8px">${esc(e.ua)}</p>` : ''}
-    </div>`;
+    const idiom = e.pos === 'idiom', cloze = q.type === 'cloze';
+    body = `<p class="kicker">${cloze ? `Яке${idiom ? ' сполучення' : ' слово'} пропущене?` : idiom ? 'Яка це ідіома?' : 'Яке це слово?'}</p>
+      <p class="q ${cloze ? 'serif' : ''}" ${cloze ? 'lang="en"' : ''}>${cloze ? esc(q.ex).replace(/\{[^}]+\}/, answered ? `<b>${esc((q.ex.match(/\{([^}]+)\}/) || [])[1] || q.w)}</b>` : '<span class="blank">&nbsp;</span>') : esc(e.ua)}</p>
+      <div class="opts">${q.opts.map(o => {
+        const cls = !answered ? '' : o === q.w ? ' right' : o === q.answered ? ' wrong' : ' off';
+        return `<button class="opt${cls}" lang="en" data-act="answer" data-o="${esc(o)}" ${answered ? 'disabled' : ''}>${esc(o)}${cls === ' right' ? I.check : cls === ' wrong' ? I.close : ''}</button>`;
+      }).join('')}</div>`;
+    if (answered) {
+      const ok = q.answered === q.w;
+      foot = sheet(ok, ok ? 'Правильно' : `Правильно: ${q.w}`, `${esc(e.ua)}<br><span>${nextText(q.w)}</span>`, q.w);
+    }
   }
-  const next = q.answered !== null && q.answered !== 'shown' ? `<button class="btn" data-act="next">Далі</button>` : '';
-  view.innerHTML = `${bar}<p class="small">${i + 1} з ${items.length}</p>${body}${next}`;
+  view.innerHTML = `${topbar(mid)}${body}${foot}`;
+}
+const sheet = (ok, title, text, say) => `<footer class="bar sheet ${ok ? 'ok' : 'no'}" role="status"><div class="res"><i class="mark">${ok ? I.check : I.close}</i><div><b>${esc(title)}</b>${text ? `<p>${text}</p>` : ''}</div>${say ? speakBtn(say) : ''}</div><button class="btn ${ok ? 'good' : 'bad'}" data-act="next">Далі</button></footer>`;
+
+/* ---------- My words ---------- */
+const FILTERS = { all: 'Усі', word: 'Слова', idiom: 'Ідіоми', learning: 'Вчу', known: 'Знав раніше', mastered: 'Засвоєно' };
+let filter = 'all', query = '';
+const inFilter = w => filter === 'all' || kindOf(w) === filter || S.words[w].status === filter;
+const strength = s => s.status === 'mastered' ? INTERVALS.length : s.stage;
+const dots = s => `<i class="dots" role="img" aria-label="Етап ${strength(s)} з ${INTERVALS.length}">${INTERVALS.map((_, i) => `<i class="${i < strength(s) ? 'on' : ''}"></i>`).join('')}</i>`;
+const rowHTML = w => `<li><button data-act="detail" data-arg="${esc(w)}"><span class="txt"><b class="serif" lang="en">${esc(w)}</b><em>${esc(BY[w].ua)}</em></span>${dots(S.words[w])}</button></li>`;
+const listed = () => Object.entries(S.words).filter(([w]) => BY[w] && !fresh(w))
+  .sort((a, b) => (b[1].seen || '').localeCompare(a[1].seen || '') || a[0].localeCompare(b[0])).map(([w]) => w);
+function listHTML() {
+  const q = query.trim().toLowerCase();
+  const l = listed().filter(w => inFilter(w) && (!q || (w + ' ' + BY[w].ua).toLowerCase().includes(q)));
+  if (l.length) return `<ul class="list">${l.map(rowHTML).join('')}</ul>`;
+  return `<div class="empty"><b>${q ? 'Нічого не знайдено' : 'Тут поки порожньо'}</b><p>${q ? 'Пошук іде лише серед слів, які ти вже відкривав.' : filter === 'mastered' ? 'Слово стає засвоєним після шести вдалих повторень.' : "Слова з'являться тут, щойно ти їх відкриєш."}</p></div>`;
+}
+function renderWords() {
+  const all = listed();
+  view.innerHTML = `<header class="title"><div><h1>Мої слова</h1><p class="date">Відкрито ${all.length} з ${W.length}</p></div></header>
+    <input type="search" id="q" placeholder="Слово або переклад" aria-label="Пошук" value="${esc(query)}" autocapitalize="off" autocorrect="off">
+    <div class="chips">${Object.entries(FILTERS).map(([k, n]) => `<button class="chip ${filter === k ? 'on' : ''}" aria-pressed="${filter === k}" data-act="filter" data-k="${k}">${n} <span>${k === 'all' ? all.length : all.filter(w => kindOf(w) === k || S.words[w].status === k).length}</span></button>`).join('')}</div>
+    <div id="wl">${listHTML()}</div>`;
+}
+function renderDetail(w) {
+  const e = BY[w], s = S.words[w];
+  if (!e || !s) { swap('words'); return; }
+  const st = s.status === 'mastered' ? 'Засвоєно' : s.status === 'known' ? 'Ти знав це слово раніше' : 'Вчиш';
+  view.innerHTML = `${topbar('', 'back')}
+    <div class="card">${headHTML(e)}${bodyHTML(e)}</div>
+    <section class="card state"><div><b>${st}</b>${dots(s)}</div>
+      <p class="small">${nextText(w)}.${s.lapses ? ` Помилок: ${s.lapses}.` : ''}</p>
+      ${s.status === 'learning' ? `<button class="btn soft" data-act="mark-known" data-w="${esc(w)}">Я це добре знаю</button>` : `<button class="btn soft" data-act="relearn" data-w="${esc(w)}">Вчити з початку</button>`}</section>`;
 }
 
-function renderList() {
-  if (detail) {
-    const e = BY[detail], s = S.words[detail];
-    view.innerHTML = `<button class="back" data-act="back">‹ Мої слова</button>
-      <div class="card">${headHTML(e)}${bodyHTML(e)}</div>
-      <p class="small">Статус: ${STATUS[s.status] || s.status}. ${s.due ? 'Наступне повторення: ' + s.due.split('-').reverse().join('.') : ''} ${s.lapses ? 'Помилок: ' + s.lapses : ''}</p>`;
-    return;
-  }
-  const entries = Object.entries(S.words).filter(([w]) => BY[w]);
-  const count = st => entries.filter(([, s]) => s.status === st).length;
-  const ahead = W.length - entries.length;
-  const order = entries.sort((a, b) => (b[1].seen || '').localeCompare(a[1].seen || '') || a[0].localeCompare(b[0]));
-  view.innerHTML = `<div class="stats">
-      <div class="stat"><b>${count('learning')}</b><span>вчу</span></div>
-      <div class="stat"><b>${count('known')}</b><span>знав</span></div>
-      <div class="stat"><b>${count('mastered')}</b><span>засвоєно</span></div>
-      <div class="stat"><b>${ahead}</b><span>попереду</span></div></div>
-    <input type="search" id="q" placeholder="Пошук слова або перекладу">
-    <ul class="list" id="wl">${order.map(([w, s]) => `<li data-act="detail" data-w="${esc(w)}" data-s="${esc((w + ' ' + BY[w].ua).toLowerCase())}">
-      <span class="w">${esc(w)}${kindOf(w) === 'idiom' ? '<span class="tag">ідіома</span>' : ''}${s.status !== 'learning' ? `<span class="tag">${STATUS[s.status]}</span>` : ''}</span><span class="m">${esc(BY[w].ua.split(',')[0])}</span></li>`).join('')}</ul>
-    <details><summary>Налаштування і резервна копія</summary>
-      <p class="small">Прогрес зберігається лише на цьому телефоні. Раз на місяць варто зберегти копію.</p>
-      <button class="btn ghost" data-act="export">Зберегти копію прогресу</button>
-      <button class="btn ghost" data-act="import">Відновити з копії</button>
-      <input type="file" id="imp" accept="application/json,.json" hidden>
-      <p class="small">Щоденне нагадування: застосунок «Команди», вкладка «Автоматизація», «Час доби», дія «Показати сповіщення» з текстом «Слово дня».</p>
-      <p class="small">У застосунку слів: ${W.filter(e => e.pos !== 'idiom').length}, ідіом: ${W.filter(e => e.pos === 'idiom').length}.</p>
-    </details>`;
+/* ---------- Settings ---------- */
+function renderSettings() {
+  view.innerHTML = `${topbar('<b>Налаштування</b>', 'back')}
+    <section class="card"><h2 class="first">Як це працює</h2>
+      <p>Щодня нове слово, нова ідіома і повторення. Після знайомства слово повертається через ${INTERVALS.slice(0, -1).join(', ')} і ${INTERVALS[INTERVALS.length - 1]} днів. Помилка повертає його на завтра.</p>
+      <p class="small">Крапки біля слова показують, скільки з шести повторень пройдено.</p></section>
+    <section class="card"><h2 class="first">Копія прогресу</h2>
+      <p>Прогрес зберігається лише на цьому телефоні. Раз на місяць варто зберегти копію.</p>
+      <button class="btn soft" data-act="export">Зберегти копію</button>
+      <button class="btn text" data-act="import">Відновити з копії</button>
+      <input type="file" id="imp" accept="application/json,.json" hidden></section>
+    <section class="card"><h2 class="first">Щоденне нагадування</h2>
+      <p>Застосунок «Команди», вкладка «Автоматизація», «Час доби», дія «Показати сповіщення» з текстом «Слово дня».</p></section>
+    <section class="card"><h2 class="first">Джерела</h2>
+      <p class="small">Слів: ${W.filter(e => e.pos !== 'idiom').length}, ідіом: ${W.filter(e => e.pos === 'idiom').length}. Визначення: ${link('https://en-word.net', 'Open English WordNet')} (CC BY 4.0) і ${link('https://en.wiktionary.org', 'Wiktionary')} (CC BY-SA 4.0). Переклади: Oxford/Lingea, Cambridge, slovnyk.me, Wiktionary. Приклади власні.</p></section>`;
 }
 
 function render() {
   if (rec) { try { rec.abort(); } catch {} rec = null; }
-  document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
+  const [p, arg] = path().split(/\/(.*)/s);
+  const full = ['lesson', 'session', 'settings', 'w'].includes(p);
+  document.body.classList.toggle('full', full);
   const due = dueList().length;
   document.getElementById('due-badge').textContent = due ? String(due) : '';
-  if (tab === 'review') renderReview(); else if (tab === 'list') renderList(); else renderToday();
+  tabs.querySelectorAll('button').forEach(b => { const on = b.dataset.tab === p; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  if (p === 'lesson') renderLesson(arg === 'idiom' ? 'idiom' : 'word');
+  else if (p === 'session') renderSession();
+  else if (p === 'practice') renderPractice();
+  else if (p === 'words') renderWords();
+  else if (p === 'w') renderDetail(arg);
+  else if (p === 'settings') renderSettings();
+  else renderToday();
 }
-function go(t) { tab = t; location.hash = t; window.scrollTo(0, 0); render(); }
 
 /* ---------- events ---------- */
-document.getElementById('tabs').addEventListener('click', ev => {
-  const b = ev.target.closest('button'); if (!b) return;
-  if (b.dataset.tab === 'list') detail = null;
-  if (b.dataset.tab === 'review' && session && session.i >= session.items.length) session = null;
-  go(b.dataset.tab);
-});
+tabs.addEventListener('click', ev => { const b = ev.target.closest('button'); if (b) { if (b.dataset.tab === 'words') { filter = 'all'; query = ''; } swap(b.dataset.tab); } });
+const top0 = () => window.scrollTo(0, 0);
 
 view.addEventListener('click', ev => {
   const el = ev.target.closest('[data-act]'); if (!el) return;
-  const act = el.dataset.act, t = today();
-  if (el.tagName === 'A') ev.preventDefault();
+  const act = el.dataset.act, t = today(), q = session && session.items[session.i];
   switch (act) {
     case 'say': speak(el.dataset.text); break;
     case 'mic': if (window.speechSynthesis) speechSynthesis.cancel(); listen(el.dataset.w, el); break;
-    case 'open': S.words[el.dataset.w].opened = true; save(); speak(el.dataset.w); render(); break;
+    case 'nav': go(el.dataset.to); break;
+    case 'step': if (el.dataset.arg === 'session') session = null; go(el.dataset.arg); break;
+    case 'advance': { const n = nextStep(); session = null; swap(n || 'today'); break; }
+    case 'close': session = null; back('today'); break;
+    case 'back': back('today'); break;
+    case 'tip': S.tip = 1; save(); render(); break;
+    case 'open': S.words[el.dataset.w].opened = true; save(); speak(el.dataset.w); render(); top0(); break;
     case 'knew': {
-      const s = S.words[el.dataset.w];
-      Object.assign(s, { status: 'known', stage: 3, due: addDays(t, INTERVALS[3]) });
-      save(); takeNew(t, todayKind); todayIdx = null; render(); window.scrollTo(0, 0); break;
+      const before = JSON.stringify(S), w = el.dataset.w, k = kindOf(w);
+      Object.assign(S.words[w], { status: 'known', stage: 3, due: addDays(t, INTERVALS[3]) });
+      save(); takeNew(t, k); render(); top0(); toast(`Позначено як знайоме. Перевіримо за ${nDays(INTERVALS[3])}.`, before); break;
     }
-    case 'more': takeNew(t, todayKind); todayIdx = null; render(); window.scrollTo(0, 0); break;
-    case 'kind': todayKind = el.dataset.k; todayIdx = null; render(); break;
-    case 'show-today': todayIdx = Number(el.dataset.i); render(); break;
-    case 'go-review': session = null; go('review'); break;
-    case 'go-today': session = null; go('today'); break;
-    case 'new-session': session = null; render(); break;
+    case 'mark-known': case 'relearn': {
+      const before = JSON.stringify(S), known = act === 'mark-known';
+      Object.assign(S.words[el.dataset.w], known ? { status: 'known', stage: 3, due: addDays(t, INTERVALS[3]) } : { status: 'learning', stage: 0, opened: true, due: addDays(t, 1) });
+      save(); render(); toast(known ? `Перевіримо за ${nDays(INTERVALS[3])}.` : 'Повторимо завтра.', before); break;
+    }
+    case 'more': takeNew(t, el.dataset.k); go('lesson/' + el.dataset.k); break;
+    case 'detail': go('w/' + el.dataset.arg); break;
+    case 'filter': filter = el.dataset.k; renderWords(); break;
+    case 'new-session': session = null; render(); top0(); break;
+    case 'practice': session = startSession(practiceItems(), true); if (path() === 'session') { render(); top0(); } else go('session'); break;
     case 'answer': {
-      const q = session.items[session.i]; if (q.answered !== null) break;
-      q.answered = el.dataset.o;
-      const ok = q.answered === q.w; if (ok) session.ok++;
-      grade(q.w, ok); render(); break;
+      if (q.answered !== null) break;
+      q.answered = el.dataset.o; settle(q.w, q.answered === q.w); render(); break;
     }
-    case 'tile': tapTile(session.items[session.i], el.dataset.side, el.dataset.w); break;
-    case 'practice': session = startSession(practiceItems(), true); go('review'); break;
-    case 'reveal-recall': session.items[session.i].answered = 'shown'; speak(session.items[session.i].w); render(); break;
-    case 'self': {
-      const q = session.items[session.i], ok = el.dataset.ok === '1';
-      if (ok) session.ok++;
-      grade(q.w, ok); session.i++; render(); window.scrollTo(0, 0); break;
-    }
-    case 'next': session.i++; render(); window.scrollTo(0, 0); break;
-    case 'detail': detail = el.dataset.w; render(); window.scrollTo(0, 0); break;
-    case 'back': detail = null; render(); break;
+    case 'tile': tapTile(q, el.dataset.side, el.dataset.w); break;
+    case 'reveal-recall': q.answered = 'shown'; speak(q.w); render(); break;
+    case 'self': settle(q.w, el.dataset.ok === '1'); session.i++; render(); top0(); break;
+    case 'next': session.i++; render(); top0(); break;
     case 'export': exportData(); break;
     case 'import': document.getElementById('imp').click(); break;
   }
 });
+// Count the answer in the session and move the word on its schedule.
+function settle(w, ok) {
+  if (ok) session.ok++; else session.miss.push(w);
+  grade(w, ok);
+}
 
 let ownTimer = null;
 view.addEventListener('input', ev => {
   if (ev.target.id === 'q') {
-    const q = ev.target.value.trim().toLowerCase();
-    document.querySelectorAll('#wl li').forEach(li => { li.style.display = !q || li.dataset.s.includes(q) ? '' : 'none'; });
+    query = ev.target.value; document.getElementById('wl').innerHTML = listHTML();
     return;
   }
   const w = ev.target.dataset && ev.target.dataset.own; if (!w) return;
@@ -475,7 +596,7 @@ view.addEventListener('change', async ev => {
     const data = JSON.parse(await ev.target.files[0].text());
     if (!data || !data.words || !data.days) throw new Error('не той файл');
     if (!confirm(`Замінити поточний прогрес копією (${Object.keys(data.words).length} слів)?`)) return;
-    S = data; save(); detail = null; todayIdx = null; render(); alert('Прогрес відновлено');
+    S = data; save(); session = null; swap('today'); toast('Прогрес відновлено');
   } catch (e) { alert('Не вдалося прочитати файл: ' + e.message); }
 });
 
@@ -493,7 +614,7 @@ async function exportData() {
 // A new day can start while the app sits in the background.
 let shownDay = today();
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && today() !== shownDay) { shownDay = today(); todayIdx = null; session = null; render(); }
+  if (document.visibilityState === 'visible' && today() !== shownDay) { shownDay = today(); session = null; swap('today'); }
 });
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js');
