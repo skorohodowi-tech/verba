@@ -82,13 +82,14 @@ const plain = s => s.replace(/[{}]/g, '');
 const exHTML = s => esc(s).replace(/\{([^}]+)\}/g, '<b>$1</b>');
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 const pick = a => a[Math.floor(Math.random() * a.length)];
-const ico = (d, n = 24) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ico = (d, n = 24) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const I = {
+  out: ico('<path d="M8 16 16 8M9.500 8H16v6.500"/>', 18),
   check: ico('<path d="m5 12.5 4.5 4.5L19 7.5"/>', 18), close: ico('<path d="M6 6l12 12M18 6 6 18"/>', 20), back: ico('<path d="m15 5-7 7 7 7"/>'), next: ico('<path d="m9 6 6 6-6 6"/>', 18),
   gear: ico('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
 };
-const SPK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
-const MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/></svg>';
+const SPK = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>';
+const MIC = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 17v5"/></svg>';
 // Does the spoken or typed sentence contain the target word (any form)?
 const SMALL = new Set(('a an the to of in on at by for with and or be is are it its your you my his her their our someone someone\'s something ' +
   'yourself myself himself herself themselves ourselves itself that this not no as so up out off down over into from do have').split(' '));
@@ -127,40 +128,73 @@ function speak(text) {
 }
 
 /* ---------- speech recognition (Safari uses Siri dictation) ---------- */
-const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const SR = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+const LANG = { uk: 'uk-UA', en: 'en-US' };
 let rec = null;
-function listen(w, btn) {
-  const box = document.getElementById('heard-' + w);
-  if (!SR) { box.innerHTML = '<p class="small noc">Цей браузер не вміє розпізнавати мову. Напиши речення текстом нижче.</p>'; btn.closest('.own').querySelector('details.typed').open = true; return; }
+// Listen once. The words appear in `box` as they are heard; done(text) gets the result. A second tap on the button stops listening.
+function hear(lang, btn, box, done) {
+  const no = t => { box.innerHTML = `<p class="small noc">${esc(t)}</p>`; };
+  if (!SR()) { no('Цей браузер не вміє розпізнавати мову. Напиши текстом.'); const d = view.querySelector('details.typed'); if (d) d.open = true; return; }
   if (rec) { rec.stop(); return; }
-  rec = new SR();
-  rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = false; rec.maxAlternatives = 1;
+  if (window.speechSynthesis) speechSynthesis.cancel();
+  const me = rec = new (SR())(), span = btn.querySelector('span'), label = span.textContent;
+  me.lang = lang; me.interimResults = true; me.continuous = false; me.maxAlternatives = 1;
   let text = '', failed = false;
-  btn.classList.add('on'); btn.querySelector('span').textContent = 'Слухаю... натисни, щоб зупинити';
-  rec.onresult = ev => {
+  btn.classList.add('on'); span.textContent = 'Слухаю... натисни, щоб зупинити';
+  const rest = () => { btn.classList.remove('on'); span.textContent = label; };
+  me.onresult = ev => {
+    if (rec !== me) return;
     text = Array.from(ev.results).map(r => r[0].transcript).join(' ').trim();
     box.innerHTML = `<p class="small">«${esc(text)}»</p>`;
   };
-  rec.onerror = ev => {
+  me.onerror = ev => {
+    if (rec !== me) return;
     failed = true;
-    const why = {
+    no({
       'not-allowed': 'Немає доступу до мікрофона. Дозволь його для цього сайту, а на iPhone увімкни Параметри > Загальні > Клавіатура > Диктування.',
       'service-not-allowed': 'Розпізнавання вимкнене. На iPhone увімкни Параметри > Загальні > Клавіатура > Диктування.',
       'no-speech': 'Нічого не почув. Натисни ще раз і говори одразу після натискання.',
       'network': 'Для розпізнавання потрібен інтернет.',
-    }[ev.error] || 'Не вдалося розпізнати (' + ev.error + '). Спробуй ще раз.';
-    box.innerHTML = `<p class="small noc">${esc(why)}</p>`;
+      'language-not-supported': 'Телефон не розпізнає цю мову. Спробуй іншу або напиши текстом.',
+    }[ev.error] || 'Не вдалося розпізнати (' + ev.error + '). Спробуй ще раз.');
   };
-  rec.onend = () => {
+  me.onend = () => {
+    rest();
+    if (rec !== me) return;   // the screen or the language changed meanwhile
     rec = null;
-    btn.classList.remove('on'); btn.querySelector('span').textContent = MIC_TXT;
-    if (text) {
-      S.words[w].mine = text; save();
-      box.innerHTML = mineHTML(w, text);
-      const ta = btn.closest('.own').querySelector('textarea[data-own]'); if (ta) ta.value = text;
-    } else if (!failed) box.innerHTML = '<p class="small noc">Нічого не почув. Спробуй ще раз.</p>';
+    if (text) done(text); else if (!failed) no('Нічого не почув. Спробуй ще раз.');
   };
-  try { rec.start(); } catch (e) { rec = null; box.innerHTML = `<p class="small noc">${esc(e.message)}</p>`; }
+  try { me.start(); } catch (e) { rec = null; rest(); no(e.message); }
+}
+function hush() { const r = rec; rec = null; if (r) { try { r.abort(); } catch {} } }
+const listen = (w, btn) => {
+  const box = document.getElementById('heard-' + w);
+  hear(LANG.en, btn, box, text => {
+    S.words[w].mine = text; save();
+    box.innerHTML = mineHTML(w, text);
+    const ta = btn.closest('.own').querySelector('textarea[data-own]'); if (ta) ta.value = text;
+  });
+};
+
+/* ---------- say what it means first, then see the card ---------- */
+const guessLang = () => S.gl === 'en' ? 'en' : 'uk';
+const guessAsk = idiom => `<section class="guess"><p class="hint">Як ти розумієш ${idiom ? 'цю ідіому' : 'це слово'}? Скажи своїми словами, потім відкрию картку.</p>
+  <div class="seg" role="group" aria-label="Мова відповіді">${[['uk', 'Українською'], ['en', 'Англійською']].map(([k, n]) => `<button data-act="guess-lang" data-k="${k}" aria-pressed="${guessLang() === k}">${n}</button>`).join('')}</div>
+  <div class="heard" id="guess-box" aria-live="polite"></div>
+  <details class="typed"><summary>Написати текстом</summary><textarea id="guess-text" lang="${guessLang()}" placeholder="Що це означає?" aria-label="Що це означає?"></textarea></details></section>`;
+const guessBar = w => `<footer class="bar"><button class="btn mic" data-act="guess" data-w="${esc(w)}">${MIC}<span>Сказати, що це означає</span></button><button class="btn text" data-act="open" data-w="${esc(w)}">Не знаю, покажи</button></footer>`;
+// True only when a whole translation from the card was said. Anything else is left for the reader to compare: free wording cannot be judged by matching.
+function guessHit(w, text) {
+  const cut = t => t.toLowerCase().replace(/[’ʼ']/g, '').split(/[^\p{L}]+/u).filter(Boolean), said = cut(text);
+  const stem = x => x.length <= 4 ? x : x.slice(0, Math.max(4, x.length - 3));
+  return uaKeys(w).some(k => { const need = cut(k); return need.length > 0 && said.includes('не') === need.includes('не') && need.every(n => said.some(t => n.length <= 4 ? t === n : t.startsWith(stem(n)))); });
+}
+const guessHTML = (w, text) => !text ? '' : `<div class="yours"><p class="small">Твоя версія</p><p>«${esc(text)}»</p><p class="small${guessHit(w, text) ? ' okc' : ''}">${guessHit(w, text) ? 'Збігається з перекладом.' : 'Порівняй зі значенням нижче.'}</p></div>`;
+function reveal(w, text) {
+  const ta = document.getElementById('guess-text'), said = text || (ta && ta.value.trim()) || '';
+  if (path() === 'session') { const q = session.items[session.i]; q.guess = said; q.answered = 'shown'; }
+  else { S.words[w].opened = true; if (said) S.words[w].guess = said; save(); }
+  render(); window.scrollTo(0, 0); speak(w);
 }
 
 /* ---------- wording ---------- */
@@ -218,7 +252,7 @@ function weekHTML() {
   const t = today(), wd = (new Date().getDay() + 6) % 7;
   return `<ol class="week" aria-label="Цей тиждень">${['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'].map((n, i) => {
     const d = addDays(t, i - wd), done = dayDone(d);
-    return `<li class="${done ? 'done' : ''}${d === t ? ' now' : ''}" aria-label="${n}: ${done ? 'виконано' : d > t ? 'попереду' : d === t ? 'сьогодні' : 'пропущено'}"><span>${n}</span><i>${done ? I.check : ''}</i></li>`;
+    return `<li class="${done ? 'done' : ''}${d === t ? ' now' : ''}" aria-label="${n}: ${done ? 'виконано' : d > t ? 'попереду' : d === t ? 'сьогодні' : 'пропущено'}"><span>${n}</span><i></i></li>`;
   }).join('')}</ol>`;
 }
 
@@ -249,6 +283,8 @@ function sourcesHTML(e) {
     <p>Вимова і значення: ${link(e.src, e.src.includes('cambridge') ? 'Cambridge Dictionary' : 'Wiktionary')}</p></details>`;
 }
 const MIC_TXT = 'Сказати речення';
+// People say idioms with a real person inside, so search for the longest part without "someone", "one's" and the like; e.clip is set where that part alone would find something else.
+const heardAs = e => e.clip ? e.clip : e.pos !== 'idiom' ? e.w : e.w.split(/\b(?:someone's|somebody's|someone|somebody|something|one's|oneself)\b/).map(x => x.trim()).sort((a, b) => b.length - a.length)[0] || e.w;
 function bodyHTML(e) {
   const s = S.words[e.w] || {};
   return `${meaningHTML(e)}
@@ -256,7 +292,10 @@ function bodyHTML(e) {
   <ul class="ex">${e.ex.map(exRow).join('')}</ul>
   ${e.note ? `<p class="note">${esc(e.note)}</p>` : ''}
   ${e.show ? `<p class="small">Звучить у What We Do in the Shadows: сезон ${Number(e.show.slice(1, 3))}, серія ${Number(e.show.slice(4))}</p>` : ''}
-  <section class="own"><h2>Твоє речення <span>за бажанням</span></h2>
+  <h2>Почути вживу</h2>
+  <div class="clips"><a href="https://www.playphrase.me/#/search?q=${encodeURIComponent(heardAs(e))}" target="_blank" rel="noopener"><span>У серіалах і кіно</span><small>PlayPhrase</small>${I.out}</a>
+  <a href="https://youglish.com/pronounce/${encodeURIComponent(heardAs(e))}/english" target="_blank" rel="noopener"><span>У виступах та інтерв’ю</span><small>YouGlish</small>${I.out}</a></div>
+  <section class="own"><h2>Твоє речення, за бажанням</h2>
     <button class="btn soft mic" data-act="mic" data-w="${esc(e.w)}">${MIC}<span>${MIC_TXT}</span></button>
     <div class="heard" id="heard-${esc(e.w)}" aria-live="polite">${s.mine ? mineHTML(e.w, s.mine) : ''}</div>
     <details class="typed"><summary>Написати текстом</summary>
@@ -288,8 +327,8 @@ function renderToday() {
     ${weekHTML()}
     ${S.tip ? '' : `<div class="tip"><p><b>Як це працює.</b> Щодня три короткі кроки: нове слово, нова ідіома і повторення. Вивчене повертається через 1, 3, 7 і 21 день, далі рідше, щоб не забулося.</p><button data-act="tip">Зрозуміло</button></div>`}
     <ol class="plan">${rows.map((r, i) => `<li class="${r.done ? 'done' : i === first ? 'next' : ''}">
-      <${r.act ? `button data-act="${r.act}" data-arg="${esc(r.arg)}"` : 'div'} class="row"><i class="mark">${r.done ? I.check : i + 1}</i>
-      <span class="txt"><small>${r.name}</small><b class="${r.en ? 'serif' : ''}" ${r.en ? 'lang="en"' : ''}>${esc(r.title)}</b>${r.sub ? `<em>${esc(r.sub)}</em>` : ''}</span>${r.act ? I.next : ''}</${r.act ? 'button' : 'div'}></li>`).join('')}</ol>
+      <${r.act ? `button data-act="${r.act}" data-arg="${esc(r.arg)}"` : 'div'} class="row"><i class="mark">${r.done ? I.check : ''}</i>
+      <span class="txt"><small>${r.name}</small><b ${r.en ? 'lang="en"' : ''}>${esc(r.title)}</b>${r.sub ? `<em>${esc(r.sub)}</em>` : ''}</span>${r.act ? I.next : ''}</${r.act ? 'button' : 'div'}></li>`).join('')}</ol>
     ${step ? `<button class="btn cta" data-act="step" data-arg="${step}">${left === 3 || (left === 2 && !reviewed && rows[2].done) ? 'Почати' : 'Продовжити'}: ${STEP[step]}</button>`
       : `<div class="alldone"><b>На сьогодні все</b><p>${soon ? `Завтра повторимо ${nWords(soon)} і додамо нове.` : 'Завтра буде нове слово та ідіома.'}</p></div>
         <h2>Хочеш ще?</h2><div class="pair">${nextNew('word') ? '<button class="btn soft" data-act="more" data-k="word">Ще слово</button>' : ''}${nextNew('idiom') ? '<button class="btn soft" data-act="more" data-k="idiom">Ще ідіома</button>' : ''}</div>`}`;
@@ -305,10 +344,8 @@ function renderLesson(kind) {
   const mid = `<div class="steps" role="img" aria-label="Крок ${now + 1} з 3">${[0, 1, 2].map(i => `<i class="${i < now || (i === now && open) ? 'on' : i === now ? 'half' : ''}"></i>`).join('')}</div>`;
   view.innerHTML = `${topbar(mid)}
     <p class="kicker">${idiom ? 'Ідіома дня' : 'Слово дня'}</p>
-    <div class="card">${headHTML(e)}${open ? bodyHTML(e) : '<p class="hint">Спробуй здогадатися, що це означає. Потім перевір себе.</p>'}</div>
-    <footer class="bar">${open
-      ? `<button class="btn" data-act="advance">${step ? 'Далі: ' + STEP[step] : 'Готово'}</button>${s.status === 'learning' && !s.reviews ? `<button class="btn text" data-act="knew" data-w="${esc(w)}">Я це вже знав, дай інше</button>` : ''}`
-      : `<button class="btn" data-act="open" data-w="${esc(w)}">Показати значення</button><button class="btn text" data-act="knew" data-w="${esc(w)}">${idiom ? 'Знаю цю ідіому' : 'Знаю це слово'}</button>`}</footer>`;
+    <div class="card">${headHTML(e)}${open ? guessHTML(w, s.guess) + bodyHTML(e) : guessAsk(idiom)}</div>
+    ${open ? `<footer class="bar"><button class="btn" data-act="advance">${step ? 'Далі: ' + STEP[step] : 'Готово'}</button>${s.status === 'learning' && !s.reviews ? `<button class="btn text" data-act="knew" data-w="${esc(w)}">Я це вже знав, дай інше</button>` : ''}</footer>` : guessBar(w)}`;
 }
 
 /* ---------- pairs: match Ukrainian and English tiles ---------- */
@@ -422,7 +459,7 @@ function renderSession() {
   if (i >= items.length) {
     const left = dueList().length, miss = session.miss, step = nextStep();
     view.innerHTML = `${topbar('')}
-      <div class="finish"><i class="mark big">${I.check}</i><h1>${session.ok} з ${session.total}</h1>
+      <div class="finish"><h1>${session.ok} з ${session.total}</h1>
         <p>${miss.length ? 'Ці слова повернуться завтра:' : 'Без жодної помилки.'}</p></div>
       ${miss.length ? `<ul class="list">${miss.map(rowHTML).join('')}</ul>` : ''}
       <footer class="bar">${left && !session.practice ? `<button class="btn" data-act="new-session">Ще ${nWords(Math.min(left, REVIEW_CAP))}</button><button class="btn text" data-act="close">На сьогодні досить</button>`
@@ -439,13 +476,13 @@ function renderSession() {
     if (answered) foot = sheet(!q.miss.length, q.miss.length ? 'Є сплутані пари' : 'Усі пари правильні', q.miss.length ? `Повернуться завтра: ${q.miss.map(esc).join(', ')}` : '');
   } else if (q.type === 'recall') {
     const s = S.words[q.w], after = s.stage + 1 >= INTERVALS.length ? 'засвоєно' : `за ${nDays(INTERVALS[s.stage + 1])}`;
-    body = `<p class="kicker">Згадай значення</p><div class="card">${headHTML(e)}${q.answered === null ? '<p class="hint">Скажи значення подумки, потім перевір себе.</p>' : `${meaningHTML(e)}<ul class="ex">${exRow(q.ex)}</ul>`}</div>`;
-    foot = q.answered === null ? '<footer class="bar"><button class="btn" data-act="reveal-recall">Показати відповідь</button></footer>'
-      : `<footer class="bar"><p class="ask">Згадав ще до підказки?</p><div class="pair"><button class="btn bad" data-act="self" data-ok="0">Ні<small>завтра</small></button><button class="btn good" data-act="self" data-ok="1">Так<small>${after}</small></button></div></footer>`;
+    body = `<p class="kicker">Згадай значення</p><div class="card">${headHTML(e)}${q.answered === null ? guessAsk(e.pos === 'idiom') : `${guessHTML(q.w, q.guess)}${meaningHTML(e)}<ul class="ex">${exRow(q.ex)}</ul>`}</div>`;
+    foot = q.answered === null ? guessBar(q.w)
+      : `<footer class="bar"><p class="ask">Згадав ще до підказки?</p><div class="pair"><button class="btn soft" data-act="self" data-ok="0">Ні<small>завтра</small></button><button class="btn" data-act="self" data-ok="1">Так<small>${after}</small></button></div></footer>`;
   } else {
     const idiom = e.pos === 'idiom', cloze = q.type === 'cloze';
     body = `<p class="kicker">${cloze ? `Яке${idiom ? ' сполучення' : ' слово'} пропущене?` : idiom ? 'Яка це ідіома?' : 'Яке це слово?'}</p>
-      <p class="q ${cloze ? 'serif' : ''}" ${cloze ? 'lang="en"' : ''}>${cloze ? esc(q.ex).replace(/\{[^}]+\}/, answered ? `<b>${esc((q.ex.match(/\{([^}]+)\}/) || [])[1] || q.w)}</b>` : '<span class="blank">&nbsp;</span>') : esc(e.ua)}</p>
+      <p class="q" ${cloze ? 'lang="en"' : ''}>${cloze ? esc(q.ex).replace(/\{[^}]+\}/, answered ? `<b>${esc((q.ex.match(/\{([^}]+)\}/) || [])[1] || q.w)}</b>` : '<span class="blank">&nbsp;</span>') : esc(e.ua)}</p>
       <div class="opts">${q.opts.map(o => {
         const cls = !answered ? '' : o === q.w ? ' right' : o === q.answered ? ' wrong' : ' off';
         return `<button class="opt${cls}" lang="en" data-act="answer" data-o="${esc(o)}" ${answered ? 'disabled' : ''}>${esc(o)}${cls === ' right' ? I.check : cls === ' wrong' ? I.close : ''}</button>`;
@@ -457,7 +494,7 @@ function renderSession() {
   }
   view.innerHTML = `${topbar(mid)}${body}${foot}`;
 }
-const sheet = (ok, title, text, say) => `<footer class="bar sheet ${ok ? 'ok' : 'no'}" role="status"><div class="res"><i class="mark">${ok ? I.check : I.close}</i><div><b>${esc(title)}</b>${text ? `<p>${text}</p>` : ''}</div>${say ? speakBtn(say) : ''}</div><button class="btn ${ok ? 'good' : 'bad'}" data-act="next">Далі</button></footer>`;
+const sheet = (ok, title, text, say) => `<footer class="bar sheet ${ok ? 'ok' : 'no'}" role="status"><div class="res"><i class="mark">${ok ? I.check : I.close}</i><div><b>${esc(title)}</b>${text ? `<p>${text}</p>` : ''}</div>${say ? speakBtn(say) : ''}</div><button class="btn" data-act="next">Далі</button></footer>`;
 
 /* ---------- My words ---------- */
 const FILTERS = { all: 'Усі', word: 'Слова', idiom: 'Ідіоми', learning: 'Вчу', known: 'Знав раніше', mastered: 'Засвоєно' };
@@ -465,7 +502,7 @@ let filter = 'all', query = '';
 const inFilter = w => filter === 'all' || kindOf(w) === filter || S.words[w].status === filter;
 const strength = s => s.status === 'mastered' ? INTERVALS.length : s.stage;
 const dots = s => `<i class="dots" role="img" aria-label="Етап ${strength(s)} з ${INTERVALS.length}">${INTERVALS.map((_, i) => `<i class="${i < strength(s) ? 'on' : ''}"></i>`).join('')}</i>`;
-const rowHTML = w => `<li><button data-act="detail" data-arg="${esc(w)}"><span class="txt"><b class="serif" lang="en">${esc(w)}</b><em>${esc(BY[w].ua)}</em></span>${dots(S.words[w])}</button></li>`;
+const rowHTML = w => `<li><button data-act="detail" data-arg="${esc(w)}"><span class="txt"><b lang="en">${esc(w)}</b><em>${esc(BY[w].ua)}</em></span>${dots(S.words[w])}</button></li>`;
 const listed = () => Object.entries(S.words).filter(([w]) => BY[w] && !fresh(w))
   .sort((a, b) => (b[1].seen || '').localeCompare(a[1].seen || '') || a[0].localeCompare(b[0])).map(([w]) => w);
 function listHTML() {
@@ -510,7 +547,7 @@ function renderSettings() {
 }
 
 function render() {
-  if (rec) { try { rec.abort(); } catch {} rec = null; }
+  hush();
   const [p, arg] = path().split(/\/(.*)/s);
   const full = ['lesson', 'session', 'settings', 'w'].includes(p);
   document.body.classList.toggle('full', full);
@@ -535,14 +572,17 @@ view.addEventListener('click', ev => {
   const act = el.dataset.act, t = today(), q = session && session.items[session.i];
   switch (act) {
     case 'say': speak(el.dataset.text); break;
-    case 'mic': if (window.speechSynthesis) speechSynthesis.cancel(); listen(el.dataset.w, el); break;
+    case 'mic': listen(el.dataset.w, el); break;
     case 'nav': go(el.dataset.to); break;
     case 'step': if (el.dataset.arg === 'session') session = null; go(el.dataset.arg); break;
     case 'advance': { const n = nextStep(); session = null; swap(n || 'today'); break; }
     case 'close': session = null; back('today'); break;
     case 'back': back('today'); break;
     case 'tip': S.tip = 1; save(); render(); break;
-    case 'open': S.words[el.dataset.w].opened = true; save(); speak(el.dataset.w); render(); top0(); break;
+    case 'open': reveal(el.dataset.w); break;
+    case 'guess': hear(LANG[guessLang()], el, document.getElementById('guess-box'), text => reveal(el.dataset.w, text)); break;
+    case 'guess-lang': hush(); S.gl = el.dataset.k; save(); document.getElementById('guess-text').lang = S.gl;
+      view.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', String(b === el))); break;
     case 'knew': {
       const before = JSON.stringify(S), w = el.dataset.w, k = kindOf(w);
       Object.assign(S.words[w], { status: 'known', stage: 3, due: addDays(t, INTERVALS[3]) });
@@ -563,7 +603,6 @@ view.addEventListener('click', ev => {
       q.answered = el.dataset.o; settle(q.w, q.answered === q.w); render(); break;
     }
     case 'tile': tapTile(q, el.dataset.side, el.dataset.w); break;
-    case 'reveal-recall': q.answered = 'shown'; speak(q.w); render(); break;
     case 'self': settle(q.w, el.dataset.ok === '1'); session.i++; render(); top0(); break;
     case 'next': session.i++; render(); top0(); break;
     case 'export': exportData(); break;
@@ -582,6 +621,7 @@ view.addEventListener('input', ev => {
     query = ev.target.value; document.getElementById('wl').innerHTML = listHTML();
     return;
   }
+  if (ev.target.id === 'guess-text') { view.querySelector('.bar [data-act=open]').textContent = ev.target.value.trim() ? 'Перевірити' : 'Не знаю, покажи'; return; }
   const w = ev.target.dataset && ev.target.dataset.own; if (!w) return;
   clearTimeout(ownTimer);
   ownTimer = setTimeout(() => {
